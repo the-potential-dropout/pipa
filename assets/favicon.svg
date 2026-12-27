@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#B83B2A"/>
+  <rect x="8" y="8" width="48" height="48" rx="10" fill="none" stroke="#FAF7F2" stroke-opacity="0.32" stroke-width="1.5"/>
+  <!-- Stylized minimal pipa silhouette -->
+  <path d="M32 13 C33.5 13 34.5 14 34.5 15.5 L34 25 C34 27 36.2 29.5 39 33 C42.8 37.8 44 42.5 41.8 46.8 C39.8 50.6 36.2 52 32 52 C27.8 52 24.2 50.6 22.2 46.8 C20 42.5 21.2 37.8 25 33 C27.8 29.5 30 27 30 25 L29.5 15.5 C29.5 14 30.5 13 32 13 Z" fill="#FAF7F2"/>
+  <line x1="32" y1="19" x2="32" y2="48" stroke="#B83B2A" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="29.5" y1="22" x2="29" y2="47.5" stroke="#B83B2A" stroke-width="0.9" stroke-opacity="0.65" stroke-linecap="round"/>
+  <line x1="34.5" y1="22" x2="35" y2="47.5" stroke="#B83B2A" stroke-width="0.9" stroke-opacity="0.65" stroke-linecap="round"/>
+  <rect x="27" y="44.2" width="10" height="2.4" rx="1.2" fill="#B83B2A"/>
+  <circle cx="32" cy="17.5" r="1.4" fill="#B83B2A"/>
+</svg>
