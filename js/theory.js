@@ -1,4 +1,4 @@
-// Musical theory helpers for Jianpu (简谱) and Pipa notation
+// Musical theory helpers for Modified Jianpu (改良简谱) and Pipa notation
 
 export const KEY_SIGNATURES = [
   { label: 'C',  pc: 0,  preferFlat: false, tonicMidi: 60 },
@@ -42,19 +42,76 @@ export const DURATION_PRESETS = [
 
 // Authentic common Pipa right-hand / articulation symbols
 export const PIPA_TECHNIQUES = [
-  { id: '',      symbol: '',   label: 'None',          desc: 'Clear technique' },
-  { id: 'tan',   symbol: 'ˊ',  label: '弹 tán',        desc: 'Pluck outward (index)' },
-  { id: 'tiao',  symbol: 'ˋ',  label: '挑 tiāo',       desc: 'Pluck inward (thumb)' },
-  { id: 'lun',   symbol: '↻',  label: '轮 lún',        desc: '5-finger tremolo roll' },
-  { id: 'gun',   symbol: '※',  label: '滚 gǔn',        desc: 'Fast alternating roll' },
-  { id: 'sao',   symbol: '彡', label: '扫 sǎo',        desc: 'Outward strum' },
-  { id: 'fu',    symbol: '彳', label: '拂 fú',         desc: 'Inward strum' },
-  { id: 'yao',   symbol: '～', label: '摇 yáo',        desc: 'Finger shake / tremolo' },
-  { id: 'fan',   symbol: '○',  label: '泛 fàn',        desc: 'Harmonic overtone' },
-  { id: 'rou',   symbol: '⌇',  label: '揉 róu',        desc: 'Left-hand vibrato' },
-  { id: 'tui',   symbol: '↑',  label: '推 tuī',        desc: 'Push string bend' },
-  { id: 'la',    symbol: '↓',  label: '拉 lā',         desc: 'Pull string bend' },
+  { id: '',      symbol: '',   zh: '无指法',   en: 'None',      descZh: '清除指法',           descEn: 'Clear technique' },
+  { id: 'tan',   symbol: 'ˊ',  zh: '弹 tán',   en: 'tan',       descZh: '食指向外弹出',       descEn: 'Pluck outward (index)' },
+  { id: 'tiao',  symbol: 'ˋ',  zh: '挑 tiāo',  en: 'tiao',      descZh: '大指向内挑入',       descEn: 'Pluck inward (thumb)' },
+  { id: 'lun',   symbol: '↻',  zh: '轮 lún',   en: 'lun',       descZh: '五指轮指连音',       descEn: '5-finger tremolo roll' },
+  { id: 'gun',   symbol: '※',  zh: '滚 gǔn',   en: 'gun',       descZh: '快速弹挑滚奏',       descEn: 'Fast alternating roll' },
+  { id: 'sao',   symbol: '彡', zh: '扫 sǎo',   en: 'sao',       descZh: '向右扫弦',           descEn: 'Outward strum' },
+  { id: 'fu',    symbol: '彳', zh: '拂 fú',    en: 'fu',        descZh: '向左拂弦',           descEn: 'Inward strum' },
+  { id: 'yao',   symbol: '～', zh: '摇 yáo',   en: 'yao',       descZh: '摇指长音',           descEn: 'Finger shake / tremolo' },
+  { id: 'fan',   symbol: '○',  zh: '泛 fàn',   en: 'fan',       descZh: '泛音',               descEn: 'Harmonic overtone' },
+  { id: 'rou',   symbol: '⌇',  zh: '揉 róu',   en: 'rou',       descZh: '左手揉弦',           descEn: 'Left-hand vibrato' },
+  { id: 'tui',   symbol: '↑',  zh: '推 tuī',   en: 'tui',       descZh: '左手推弦升音',       descEn: 'Push string bend' },
+  { id: 'la',    symbol: '↓',  zh: '拉 lā',    en: 'la',        descZh: '左手拉弦',           descEn: 'Pull string bend' },
 ];
+
+// Modified Jianpu: Piano-style Dynamics (力度记号)
+export const DYNAMICS = [
+  { id: 'ppp', symbol: 'ppp', zh: '极弱',     en: 'pianississimo', gain: 0.22 },
+  { id: 'pp',  symbol: 'pp',  zh: '很弱',     en: 'pianissimo',    gain: 0.34 },
+  { id: 'p',   symbol: 'p',   zh: '弱',       en: 'piano',         gain: 0.48 },
+  { id: 'mp',  symbol: 'mp',  zh: '中弱',     en: 'mezzo-piano',   gain: 0.62 },
+  { id: 'mf',  symbol: 'mf',  zh: '中强',     en: 'mezzo-forte',   gain: 0.78 },
+  { id: 'f',   symbol: 'f',   zh: '强',       en: 'forte',         gain: 0.94 },
+  { id: 'ff',  symbol: 'ff',  zh: '很强',     en: 'fortissimo',    gain: 1.08 },
+  { id: 'fff', symbol: 'fff', zh: '极强',     en: 'fortississimo', gain: 1.22 },
+  { id: 'sfz', symbol: 'sfz', zh: '特强',     en: 'sforzando',     gain: 1.18, accent: true },
+  { id: 'fp',  symbol: 'fp',  zh: '强后即弱', en: 'forte-piano',   gain: 0.98, fpDrop: true },
+];
+
+// Modified Jianpu: Volume Hairpins & Gradual Tempo Changes (渐强/渐弱/渐慢/渐快)
+export const HAIRPINS = [
+  { id: 'cresc',   label: 'cresc.',  zh: '渐强',   en: 'Crescendo',    symbol: '<' },
+  { id: 'dim',     label: 'dim.',    zh: '渐弱',   en: 'Diminuendo',   symbol: '>' },
+  { id: 'rit',     label: 'rit.',    zh: '渐慢',   en: 'Ritardando',   symbol: 'rit.' },
+  { id: 'accel',   label: 'accel.',  zh: '渐快',   en: 'Accelerando',  symbol: 'accel.' },
+  { id: 'a tempo', label: 'a tempo', zh: '回原速', en: 'Return tempo', symbol: 'a tempo' },
+  { id: 'morendo', label: 'morendo', zh: '渐消失', en: 'Dying away',   symbol: 'morendo' },
+];
+
+// Modified Jianpu: Tempo Markings (速度记号)
+export const TEMPO_MARKS = [
+  { text: 'Largo',      zh: '广板',   en: 'Very slow',       bpm: 50  },
+  { text: 'Adagio',     zh: '柔板',   en: 'Slow & stately',  bpm: 66  },
+  { text: 'Andante',    zh: '行板',   en: 'Walking pace',    bpm: 84  },
+  { text: 'Moderato',   zh: '中板',   en: 'Moderate',        bpm: 102 },
+  { text: 'Allegretto', zh: '小快板', en: 'Fairly lively',   bpm: 116 },
+  { text: 'Allegro',    zh: '快板',   en: 'Fast & bright',   bpm: 132 },
+  { text: 'Presto',     zh: '急板',   en: 'Very fast',       bpm: 164 },
+  { text: 'Rubato',     zh: '自由',   en: 'Expressive time', bpm: null },
+];
+
+// Modified Jianpu: Emotion & Character Prompts (情绪 / 表情记号)
+export const EXPRESSION_MARKS = [
+  { text: 'dolce',        zh: '柔和甜美', en: 'Sweetly' },
+  { text: 'espressivo',   zh: '富有表情', en: 'Expressively' },
+  { text: 'cantabile',    zh: '如歌地',   en: 'Songlike' },
+  { text: 'legato',       zh: '连贯流畅', en: 'Smoothly' },
+  { text: 'staccato',     zh: '断奏轻快', en: 'Detached' },
+  { text: 'tranquillo',   zh: '宁静安详', en: 'Calmly' },
+  { text: 'grazioso',     zh: '优雅轻盈', en: 'Gracefully' },
+  { text: 'appassionato', zh: '充满激情', en: 'Passionately' },
+  { text: 'agitato',      zh: '激动不安', en: 'Agitated' },
+  { text: 'maestoso',     zh: '庄严雄伟', en: 'Majestic' },
+  { text: 'con fuoco',    zh: '热情如火', en: 'With fire' },
+  { text: 'morendo',      zh: '渐渐消失', en: 'Fading away' },
+];
+
+export function getDynamicGain(dynId) {
+  const found = DYNAMICS.find(d => d.id === dynId);
+  return found ? found.gain : null;
+}
 
 export function getKeySignature(keyLabel) {
   return KEY_SIGNATURES.find(k => k.label === keyLabel) || KEY_SIGNATURES[2]; // default D
@@ -80,10 +137,6 @@ export function midiToNoteName(midi, preferFlat = false) {
   return `${name}${octave}`;
 }
 
-/**
- * Convert a MIDI note number to Jianpu degree, accidental, and octave offset
- * relative to the selected key's tonic MIDI (where tonicMidi is degree 1, octave 0).
- */
 export function midiToJianpu(midi, keyLabel = 'D', octaveShift = 0) {
   const key = getKeySignature(keyLabel);
   const baseTonic = key.tonicMidi + octaveShift * 12;
@@ -129,9 +182,6 @@ export function midiToJianpu(midi, keyLabel = 'D', octaveShift = 0) {
   };
 }
 
-/**
- * Convert a Jianpu note object into a MIDI note number.
- */
 export function jianpuToMidi(note, keyLabel = 'D', octaveShift = 0) {
   if (!note || note.degree === 0) return null;
   const key = getKeySignature(keyLabel);
@@ -142,12 +192,6 @@ export function jianpuToMidi(note, keyLabel = 'D', octaveShift = 0) {
   return midi;
 }
 
-/**
- * Inspect duration into Jianpu visual representation:
- * - dashes: trailing '—' bars (for durations >= 2)
- * - underlines: number of lines below digit (0, 1, 2, 3)
- * - dotted: trailing augmentation dot '·'
- */
 export function decomposeDuration(duration) {
   const d = roundBeat(duration);
   if (d >= 4)    return { underlines: 0, dotted: false, dashes: 3 };
@@ -175,22 +219,29 @@ export function makeId() {
 export function createNote(overrides = {}) {
   return {
     id: makeId(),
-    degree: 1,       // 0 = rest, 1..7 = scale degrees
-    octave: 0,       // -2..2
-    accidental: '',  // '', '#', 'b'
-    duration: 1,     // in beats (quarter = 1)
+    degree: 1,
+    octave: 0,
+    accidental: '',
+    duration: 1,
     lyric: '',
-    tech: '',        // Pipa technique id
-    tie: false,      // tie/slur to next note
+    tech: '',
+    tie: false,
+    dyn: '',      // ppp, pp, p, mp, mf, f, ff, fff, sfz, fp
+    hairpin: '',  // cresc, dim, rit, accel, a tempo, morendo
+    expr: '',     // Tempo / emotion / custom prompt above note
     ...overrides,
   };
 }
 
-/**
- * Format a single note as compact Jianpu ASCII text.
- * Example: #5'_, (sharp 5, high octave, eighth), 3-, 0
- */
 export function formatNoteText(note) {
+  const parts = [];
+  if (note.expr) parts.push(`{${note.expr}}`);
+  if (note.dyn) parts.push(`[${note.dyn}]`);
+  if (note.hairpin) {
+    const hMap = { cresc: '<', dim: '>' };
+    parts.push(`[${hMap[note.hairpin] || note.hairpin}]`);
+  }
+
   let s = '';
   if (note.degree === 0) {
     s = '0';
@@ -206,15 +257,13 @@ export function formatNoteText(note) {
   if (dotted) s += '.';
   if (dashes > 0) s += ' ' + '- '.repeat(dashes).trim();
   if (note.tie) s += '~';
-  return s;
+  parts.push(s);
+  return parts.join(' ');
 }
 
-/**
- * Export full score as clean readable plain-text Jianpu.
- */
 export function exportScoreToText(score) {
   const header = [
-    score.title || 'Untitled',
+    score.title || '未命名乐谱',
     score.subtitle ? score.subtitle : null,
     `1=${score.key}  ${score.timeSignature}  ♩=${score.bpm}`,
     '',
@@ -246,14 +295,6 @@ export function exportScoreToText(score) {
   return [...header, ...rows].join('\n');
 }
 
-/**
- * Parse plain-text Jianpu back into structured measures.
- * Supports:
- * - Header metadata: `1=D`, `4/4`, `♩=96` or `bpm=96`
- * - Notes: `#5'`, `b3,`, `1_`, `2__`, `3.`, `0`, `~` tie
- * - Dashes `-` or `—` extending the preceding note by +1 beat
- * - Bar lines `|`, `||`, `|:`, `:|`
- */
 export function parseTextJianpu(rawText) {
   const lines = rawText.replace(/\r/g, '').split('\n');
   let title = '';
@@ -299,32 +340,50 @@ export function parseTextJianpu(rawText) {
 
   const ts = getTimeSignature(timeSignature || '4/4');
   const measures = [];
+  const validDyn = new Set(DYNAMICS.map(d => d.id));
+  const hairpinMap = {
+    '<': 'cresc', cresc: 'cresc', 'cresc.': 'cresc',
+    '>': 'dim', dim: 'dim', 'dim.': 'dim', decresc: 'dim', 'decresc.': 'dim',
+    rit: 'rit', 'rit.': 'rit',
+    accel: 'accel', 'accel.': 'accel',
+    'a tempo': 'a tempo', atempo: 'a tempo',
+    morendo: 'morendo',
+  };
 
   for (let li = 0; li < musicLines.length; li++) {
     const line = musicLines[li];
-    // Split on barlines while preserving repeat markers
     const chunks = line.split(/(\|\||\|:|:\||\|)/).map(s => s.trim()).filter(Boolean);
 
     let pendingRepeatStart = false;
-    let lineMeasures = [];
+    let pendingDyn = '';
+    let pendingHairpin = '';
+    let pendingExpr = '';
+    const lineMeasures = [];
 
     for (const chunk of chunks) {
-      if (chunk === '|:') {
-        pendingRepeatStart = true;
-        continue;
-      }
+      if (chunk === '|:') { pendingRepeatStart = true; continue; }
       if (chunk === ':|') {
         if (lineMeasures.length) lineMeasures[lineMeasures.length - 1].repeatEnd = true;
         continue;
       }
-      if (chunk === '|' || chunk === '||') {
-        continue;
-      }
+      if (chunk === '|' || chunk === '||') continue;
 
-      const tokens = chunk.split(/\s+/).filter(Boolean);
+      const tokens = chunk.match(/\{[^}]+\}|\[[^\]]+\]|[^\s]+/g) || [];
       const notes = [];
 
       for (const tok of tokens) {
+        if (tok.startsWith('{') && tok.endsWith('}')) {
+          pendingExpr = tok.slice(1, -1).trim();
+          continue;
+        }
+        if (tok.startsWith('[') && tok.endsWith(']')) {
+          const inner = tok.slice(1, -1).trim();
+          const low = inner.toLowerCase();
+          if (validDyn.has(low)) pendingDyn = low;
+          else if (hairpinMap[low]) pendingHairpin = hairpinMap[low];
+          else pendingExpr = inner;
+          continue;
+        }
         if (/^[-—–]+$/.test(tok)) {
           if (notes.length) {
             notes[notes.length - 1].duration = roundBeat(notes[notes.length - 1].duration + tok.length);
@@ -351,7 +410,13 @@ export function parseTextJianpu(rawText) {
           octave: Math.max(-2, Math.min(2, octave)),
           duration,
           tie: tieStr === '~',
+          dyn: pendingDyn,
+          hairpin: pendingHairpin,
+          expr: pendingExpr,
         }));
+        pendingDyn = '';
+        pendingHairpin = '';
+        pendingExpr = '';
       }
 
       if (notes.length) {
@@ -372,7 +437,6 @@ export function parseTextJianpu(rawText) {
     }
   }
 
-  // If no barlines were supplied, auto-bar by time signature
   if (!measures.length) return null;
 
   const totalBeats = measures.reduce((sum, m) => sum + m.notes.reduce((a, n) => a + n.duration, 0), 0);
@@ -390,9 +454,6 @@ export function parseTextJianpu(rawText) {
   return { title, key, timeSignature, bpm, measures };
 }
 
-/**
- * Reflow a flat array of notes cleanly into measures matching beatsPerMeasure.
- */
 export function reflowNotesIntoMeasures(notes, beatsPerMeasure = 4, perLine = 4) {
   const measures = [];
   let bucket = [];

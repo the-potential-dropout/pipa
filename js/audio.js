@@ -1,5 +1,5 @@
 // Web Audio playback engine with a realistic plucked Pipa-inspired synth
-import { jianpuToMidi, midiToFreq } from './theory.js';
+import { jianpuToMidi, midiToFreq, getDynamicGain, TEMPO_MARKS } from './theory.js';
 
 export class AudioEngine {
   constructor() {
@@ -265,17 +265,81 @@ export class AudioEngine {
       if (idx >= 0) startIndex = idx;
     }
 
-    const secPerBeat = 60 / Math.max(30, Math.min(240, score.bpm || 88));
+    const baseBpm = Math.max(30, Math.min(240, score.bpm || 88));
+    let currentBpm = baseBpm;
+    let currentGain = 0.78;
+    let swellSlope = 0;       // positive for cresc, negative for dim
+    let tempoDrift = 0;       // positive for accel, negative for rit
+    let isStaccato = false;
+
     const startOffset = ctx.currentTime + 0.08;
-    let cursorBeats = 0;
+    let cursorSec = 0;
     let skipTieSound = false;
+    const clickTimes = [];
     let totalBeats = 0;
 
     this.isPlaying = true;
 
     for (let i = startIndex; i < flat.length; i++) {
       const note = flat[i];
-      const when = startOffset + cursorBeats * secPerBeat;
+
+      // Check expression / tempo markings for character cues
+      if (note.expr) {
+        const lowExpr = note.expr.toLowerCase();
+        if (lowExpr.includes('staccato')) isStaccato = true;
+        else if (lowExpr.includes('legato') || lowExpr.includes('dolce') || lowExpr.includes('cantabile')) isStaccato = false;
+        if (lowExpr.includes('morendo')) { swellSlope = -0.09; tempoDrift = -3; }
+        for (const tm of TEMPO_MARKS) {
+          if (tm.bpm && lowExpr.includes(tm.text.toLowerCase())) {
+            // Only shift if user marked a mid-piece tempo change (not overriding score BPM on note 0)
+            if (i > startIndex) currentBpm = tm.bpm;
+            break;
+          }
+        }
+      }
+
+      // Check dynamics (ppp..fff, sfz, fp)
+      let noteVelocity = currentGain;
+      if (note.dyn) {
+        const g = getDynamicGain(note.dyn);
+        if (g !== null) {
+          if (note.dyn === 'sfz') {
+            noteVelocity = g;
+          } else if (note.dyn === 'fp') {
+            noteVelocity = g;
+            currentGain = 0.44;
+            swellSlope = 0;
+          } else {
+            currentGain = g;
+            noteVelocity = g;
+            swellSlope = 0;
+          }
+        }
+      } else if (swellSlope !== 0) {
+        currentGain = Math.max(0.2, Math.min(1.2, currentGain + swellSlope));
+        noteVelocity = currentGain;
+      }
+
+      // Check hairpins & gradual tempo changes
+      if (note.hairpin === 'cresc') {
+        swellSlope = 0.065;
+      } else if (note.hairpin === 'dim' || note.hairpin === 'morendo') {
+        swellSlope = -0.065;
+      } else if (note.hairpin === 'rit') {
+        tempoDrift = -Math.max(3, baseBpm * 0.055);
+      } else if (note.hairpin === 'accel') {
+        tempoDrift = Math.max(3, baseBpm * 0.055);
+      } else if (note.hairpin === 'a tempo') {
+        currentBpm = baseBpm;
+        tempoDrift = 0;
+      }
+
+      if (tempoDrift !== 0) {
+        currentBpm = Math.max(38, Math.min(220, currentBpm + tempoDrift));
+      }
+
+      const secPerBeat = 60 / currentBpm;
+      const when = startOffset + cursorSec;
       const durBeats = note.duration;
 
       // Compute full tied duration if this note initiates a tie
@@ -297,8 +361,9 @@ export class AudioEngine {
         const midi = jianpuToMidi(note, score.key, score.octaveShift || 0);
         if (midi !== null) {
           const freq = midiToFreq(midi, this.a4);
-          this.playTone(freq, when, soundBeats * secPerBeat * 0.96, {
-            velocity: 0.78,
+          const gate = isStaccato ? 0.45 : 0.96;
+          this.playTone(freq, when, soundBeats * secPerBeat * gate, {
+            velocity: Math.max(0.16, Math.min(1.22, noteVelocity)),
             technique: note.tech,
           });
         }
@@ -320,21 +385,28 @@ export class AudioEngine {
       }, delayMs);
       this.timers.push(t);
 
-      cursorBeats += durBeats;
-    }
+      // Track approximate beat clicks
+      const prevBeatFloor = Math.floor(totalBeats);
+      totalBeats += durBeats;
+      const nextBeatFloor = Math.floor(totalBeats + 1e-6);
+      if (i === startIndex) clickTimes.push({ when, beatIdx: 0 });
+      for (let bf = prevBeatFloor + 1; bf < nextBeatFloor; bf++) {
+        const frac = (bf - (totalBeats - durBeats)) / durBeats;
+        clickTimes.push({ when: when + frac * durBeats * secPerBeat, beatIdx: bf });
+      }
 
-    totalBeats = cursorBeats;
+      cursorSec += durBeats * secPerBeat;
+    }
 
     // Schedule metronome clicks if enabled
     if (this.metronomeEnabled) {
       const tsBeats = Number((score.timeSignature || '4/4').split('/')[0]) || 4;
-      const totalClicks = Math.ceil(totalBeats);
-      for (let b = 0; b < totalClicks; b++) {
-        this.playClick(startOffset + b * secPerBeat, b % tsBeats === 0);
+      for (const c of clickTimes) {
+        this.playClick(c.when, c.beatIdx % tsBeats === 0);
       }
     }
 
-    const endMs = Math.max(50, ((startOffset + totalBeats * secPerBeat) - ctx.currentTime) * 1000 + 80);
+    const endMs = Math.max(50, ((startOffset + cursorSec) - ctx.currentTime) * 1000 + 80);
     const endTimer = window.setTimeout(() => {
       if (!this.isPlaying) return;
       if (this.loop) {

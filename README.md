@@ -1,41 +1,24 @@
-# pipa · 简谱
+# pipa · 改良简谱
 
-An interactive, printable **Jianpu (简谱 / numbered musical notation)** editor and live **microphone melody transcriber** tailored for pipa and any melodic instrument.
+可编辑的**改良简谱（Modified Jianpu）**与实时**麦克风旋律识谱**工作室，默认全中文界面并支持一键切换英文（`中文 / EN`）。
 
-## Live Site
+## 在线访问
 
 https://the-potential-dropout.github.io/pipa/
 
-## Features
+## 核心功能
 
-- **Authentic Jianpu Engraving**: Stacked high/low octave dots, eighth/sixteenth underlines (减时线), sustain dashes (增时线), augmentation dots (`·`), accidentals (`♯`/`♭`), tie arcs, repeat barlines (`|:`, `:|`), and double ending bars (`||`).
-- **Live Microphone Transcription**: Turn on the mic, sing or play any melody, and watch YIN pitch detection map frequencies straight onto Jianpu notes in your chosen key (`1=C` through `1=B`) with a live waveform scope, cents tuning gauge, snap grid (`1/4`, `1/8`, `1/16`), sensitivity slider, and automatic rest detection.
-- **Pipa-Ready Notation**: Optional row for traditional pipa techniques (`弹 ˊ`, `挑 ˋ`, `轮 ↻`, `滚 ※`, `扫 彡`, `拂 彳`, `摇 ～`, `泛 ○`, `揉 ⌇`, `推 ↑`, `拉 ↓`) plus inline editable lyrics.
-- **Built-in Plucked Audio Playback**: Play your score from the start or cursor with a Web Audio pipa-inspired plucked synth (plus soft piano and pure tone), tempo control, metronome click, and looping.
-- **Rice Paper & Inkstone Themes**: Warm light/dark themes and clean `@media print` sheet music output for saving PDFs.
-- **Local Library & Import/Export**: Auto-saves to `localStorage`, ships with starter scores (*茉莉花*, *友谊地久天长*, *小星星*, blank), and supports JSON export/import plus plain-text Jianpu parsing.
+- **改良简谱排版**：完整呈现高低八度点、减时线、增时线、附点（`·`）、升降号（`♯`/`♭`）、连音线、反复记号（`|:`, `:|`）与终止双竖线（`||`）。
+- **力度、渐强渐弱与情绪提示**：
+  - 力度记号：`ppp`、`pp`、`p`、`mp`、`mf`、`f`、`ff`、`fff`、`sfz`、`fp`
+  - 强弱与速度变化：矢量渐强 `<` / 渐弱 `>` 楔形记号、`rit.`（渐慢）、`accel.`（渐快）、`a tempo`（回原速）、`morendo`（渐消失）
+  - 速度与情绪：`Largo`、`Adagio`、`Andante`、`Moderato`、`Allegretto`、`Allegro`、`Presto`、`dolce`、`espressivo`、`cantabile`、`legato`、`staccato`、`appassionato`、`maestoso` 等，并支持**自定义任意中英文提示文字**。
+  - **回放真实响应**：音频引擎在播放时会自动执行力度强弱、`cresc.`/`dim.` 渐强渐弱、`rit.`/`accel.` 速度曲线、`sfz` 重音与 `staccato` 断奏。
+- **实时麦克风识谱**：开启麦克风（`M`）后使用 YIN 基频检测将旋律实时转写到简谱，支持波形图、音准指针、`转写简谱 / 校音器` 双模式、节奏对齐（`1/16` / `1/8` / `1/4`）、灵敏度与自动休止符。
+- **琵琶指法与歌词行**：内置 `弹 ˊ`、`挑 ˋ`、`轮 ↻`、`滚 ※`、`扫 彡`、`拂 彳`、`摇 ～`、`泛 ○`、`揉 ⌇`、`推 ↑`、`拉 ↓` 指法记号，以及逐音可编辑歌词。
+- **中英双语切换 & 宣纸/砚台主题**：右上角一键切换 **中文 / EN**，支持浅色宣纸与深色砚台主题，并内置打印/保存 PDF 样式。
+- **导入导出**：支持纯文本改良简谱（含 `[mf]`、`[<]`、`[>]`、`{Andante dolce}` 等标记）相互解析与复制、JSON 工程导入导出、浏览器本地自动保存。
 
-## Keyboard Shortcuts
+## English Summary
 
-| Key | Action |
-| --- | --- |
-| `1`–`7` / `0` | Set or insert note degree / rest |
-| `'` / `,` (or `]` / `[`) | Raise / lower octave |
-| `#` / `b` | Toggle sharp / flat |
-| `W` `H` `Q` `E` `S` | Whole / Half / Quarter / Eighth / Sixteenth |
-| `.` | Toggle augmentation dot |
-| `T` | Toggle tie to next note |
-| `I` | Toggle Edit / Insert mode |
-| `←` / `→` | Select previous / next note |
-| `Enter` / `Backspace` | Insert note after / delete note |
-| `Space` | Play / Stop from selection |
-| `M` | Start / Stop microphone listening |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
-
-## Running Locally
-
-No build step required — serve the directory with any static HTTP server (HTTPS or `localhost` is required by browsers for microphone access):
-
-```bash
-npx serve .
-```
+An editable **Modified Jianpu** studio with a Chinese-default UI and live **`中文 / EN`** toggle, real-time YIN microphone melody transcription, piano-style dynamics (`ppp`–`fff`, `sfz`, `fp`), SVG crescendo/diminuendo hairpins (`<`, `>`), tempo & emotion prompts (`Allegro`, `Andante`, `Adagio`, `dolce`, `espressivo`, plus custom text) that are actually performed during Web Audio playback, optional pipa fingerings, lyrics, Rice Paper/Inkstone themes, JSON & text Jianpu import/export, and print-to-PDF output.
