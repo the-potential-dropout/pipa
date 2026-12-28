@@ -170,7 +170,7 @@ export function createBlankScore() {
   return {
     id: 'score_' + Date.now().toString(36),
     title: '新乐谱',
-    subtitle: '点击编辑副标题',
+    subtitle: '',
     composer: '',
     key: 'D',
     timeSignature: '4/4',
@@ -178,7 +178,7 @@ export function createBlankScore() {
     octaveShift: 0,
     updatedAt: Date.now(),
     measures: [
-      m([n(0, 1), n(0, 1), n(0, 1), n(0, 1)]),
+      m([0, 1, 2, 3].map(() => n(0, 1, { auto: true }))),
     ],
   };
 }

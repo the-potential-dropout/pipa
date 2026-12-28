@@ -2,14 +2,45 @@
 <html lang="zh-CN" data-theme="paper">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>pipa · 改良简谱 — 可编辑简谱与麦克风识谱工作室</title>
   <meta name="description" content="可编辑的改良简谱与实时麦克风识谱工具：支持力度记号（p/f/渐强渐弱）、速度情绪提示（Allegro/Andante/柔情等）与琵琶指法。" />
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css" />
+  <!-- Bump every ?v= below on each deploy so browsers never mix old and new files. -->
+  <link rel="stylesheet" href="./css/styles.css?v=3" />
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/theory.js": "./js/theory.js?v=3",
+      "./js/audio.js": "./js/audio.js?v=3",
+      "./js/pitch.js": "./js/pitch.js?v=3",
+      "./js/samples.js": "./js/samples.js?v=3",
+      "./js/i18n.js": "./js/i18n.js?v=3",
+      "./js/tour.js": "./js/tour.js?v=3",
+      "./js/pages.js": "./js/pages.js?v=3"
+    }
+  }
+  </script>
+  <script>
+    // If the app fails to start (for example a stale cached file), refetch everything once and reload.
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        if (window.__pipaReady) return;
+        try {
+          if (sessionStorage.getItem('pipa_recovered')) return;
+          sessionStorage.setItem('pipa_recovered', '1');
+        } catch (e) { return; }
+        var files = ['./', './css/styles.css'].concat(
+          ['app', 'theory', 'audio', 'pitch', 'samples', 'i18n', 'tour', 'pages'].map(function (n) { return './js/' + n + '.js'; }));
+        var urls = files.concat(files.slice(1).map(function (f) { return f + '?v=3'; }));
+        Promise.all(urls.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
+          .then(function () { location.reload(); });
+      }, 0);
+    });
+  </script>
 </head>
 <body>
   <div class="app-shell">
@@ -28,7 +59,7 @@
       </div>
 
       <div class="topbar-center">
-        <div class="transport-pill" role="group" aria-label="播放与麦克风控制">
+        <div class="transport-pill" id="transport" role="group" aria-label="播放与麦克风控制">
           <button id="btnMic" class="pill-btn mic-btn" title="开启麦克风聆听旋律并自动转写简谱（M）">
             <span class="mic-dot" aria-hidden="true"></span>
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -38,8 +69,6 @@
             </svg>
             <span id="btnMicLabel">聆听识谱</span>
           </button>
-
-          <span class="pill-divider" aria-hidden="true"></span>
 
           <button id="btnPlay" class="pill-btn play-btn" title="播放 / 停止乐谱（空格）">
             <svg id="playIcon" class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -79,6 +108,9 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btnUndo" class="icon-btn" disabled><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button id="btnRedo" class="icon-btn" disabled><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+        <span class="topbar-gap" aria-hidden="true"></span>
         <button id="btnLibrary" class="ghost-btn" title="打开曲库与模板">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
@@ -94,26 +126,8 @@
           </svg>
           <span class="hide-sm" id="btnShareLabel">导入导出</span>
         </button>
-
-        <button id="btnLang" class="lang-toggle-btn" title="Switch to English" aria-label="Switch language">EN</button>
-
-        <button id="btnShortcuts" class="icon-btn" title="键盘快捷键（?）">
-          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="10"/>
-            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
-            <line x1="12" y1="17" x2="12.01" y2="17"/>
-          </svg>
-        </button>
-
-        <button id="btnTheme" class="icon-btn" title="切换主题（宣纸 / 砚台）">
-          <svg id="themeIconSun" class="icon-sm hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"/>
-            <path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-17.07 7.07 1.41-1.41m11.32-11.32 1.41-1.41"/>
-          </svg>
-          <svg id="themeIconMoon" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-          </svg>
-        </button>
+        <button id="btnLang" class="lang-toggle-btn">EN</button>
+        <button id="btnSettings" class="icon-btn" data-i18n-title="settings"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.6" fill="var(--bg-sheet)"/><circle cx="15" cy="17" r="2.6" fill="var(--bg-sheet)"/></svg></button>
       </div>
     </header>
 
@@ -149,35 +163,33 @@
           </div>
         </div>
 
-        <div class="mic-controls-grid">
-          <div class="mic-control-group">
-            <label class="ctrl-label" id="lblMicMode">模式</label>
-            <div class="segmented" role="group">
+        <div class="mic-controls-grid" id="micControls">
+          <div class="mic-main-row">
+            <div class="segmented" role="group" aria-labelledby="lblMicMode">
+              <span id="lblMicMode" class="sr-only">模式</span>
               <button class="seg-btn active" data-mic-mode="transcribe" id="btnModeTranscribe">转写简谱</button>
               <button class="seg-btn" data-mic-mode="tuner" id="btnModeTuner">校音器</button>
             </div>
+            <button id="btnMicOptions" class="mini-btn" aria-expanded="false" data-i18n="micOptions">选项</button>
+            <button id="btnMicStopInline" class="mini-danger-btn">停止</button>
           </div>
-
-          <div class="mic-control-group">
-            <label class="ctrl-label" for="selGrid" id="lblMicGrid">节奏对齐</label>
-            <select id="selGrid" class="mini-select">
-              <option value="0.25" id="optGrid16">十六分音符</option>
-              <option value="0.5" selected id="optGrid8">八分音符</option>
-              <option value="1" id="optGrid4">四分音符</option>
-            </select>
-          </div>
-
-          <div class="mic-control-group">
-            <label class="ctrl-label" for="rangeSens" id="lblMicSens">灵敏度</label>
-            <input id="rangeSens" type="range" min="1" max="10" value="6" class="mini-range" />
-          </div>
-
-          <div class="mic-control-group toggles-row">
+          <div class="mic-options hidden" id="micOptions">
+            <label class="mic-control-group">
+              <span class="ctrl-label" id="lblMicGrid">节奏对齐</span>
+              <select id="selGrid" class="mini-select">
+                <option value="0.25" id="optGrid16">十六分音符</option>
+                <option value="0.5" selected id="optGrid8">八分音符</option>
+                <option value="1" id="optGrid4">四分音符</option>
+              </select>
+            </label>
+            <label class="mic-control-group">
+              <span class="ctrl-label" id="lblMicSens">灵敏度</span>
+              <input id="rangeSens" type="range" min="1" max="10" value="6" class="mini-range" />
+            </label>
             <label class="check-pill">
               <input id="chkAutoRests" type="checkbox" checked />
               <span id="lblAutoRests">自动休止符</span>
             </label>
-            <button id="btnMicStopInline" class="mini-danger-btn">停止</button>
           </div>
         </div>
       </div>
@@ -185,42 +197,6 @@
 
     <!-- Main Desk & Printable Jianpu Sheet -->
     <main class="desk">
-      <!-- Subtle Sheet Toolbar -->
-      <div class="sheet-toolbar no-print">
-        <div class="sheet-toolbar-left">
-          <label class="inline-chip" id="chipKey">
-            <span class="chip-prefix">1 =</span>
-            <select id="selKey" aria-label="调号"></select>
-          </label>
-          <label class="inline-chip" id="chipTimeSig">
-            <select id="selTimeSig" aria-label="拍号"></select>
-          </label>
-          <label class="inline-chip" id="chipOctave">
-            <select id="selOctaveShift" aria-label="基础八度音域">
-              <option value="-1" id="optOctLow">低音域 (8vb)</option>
-              <option value="0" selected id="optOctStd">标准音域</option>
-              <option value="1" id="optOctHigh">高音域 (8va)</option>
-            </select>
-          </label>
-          <label class="inline-chip" id="chipInstrument">
-            <select id="selInstrument" aria-label="播放音色">
-              <option value="pipa" selected id="optInstPipa">琵琶拨弦</option>
-              <option value="piano" id="optInstPiano">柔和钢琴</option>
-              <option value="sine" id="optInstSine">纯净音色</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="sheet-toolbar-right">
-          <button id="btnToggleExpr" class="toggle-chip active" aria-pressed="true">表情力度</button>
-          <button id="btnToggleTech" class="toggle-chip active" aria-pressed="true">指法</button>
-          <button id="btnToggleLyrics" class="toggle-chip active" aria-pressed="true">歌词</button>
-          <button id="btnToggleMeasureNums" class="toggle-chip active" aria-pressed="true">小节号</button>
-          <button id="btnReflow" class="toggle-chip">重排小节</button>
-          <button id="btnNewBlank" class="toggle-chip">新建</button>
-        </div>
-      </div>
-
       <!-- The Sheet Paper Canvas -->
       <article class="sheet-paper" id="sheetPaper">
         <header class="sheet-header">
@@ -228,11 +204,11 @@
           <h1 class="sheet-title" id="scoreTitle" contenteditable="true" spellcheck="false" data-placeholder="未命名乐谱">茉莉花</h1>
           <p class="sheet-subtitle" id="scoreSubtitle" contenteditable="true" spellcheck="false" data-placeholder="添加副标题或出处…">江苏民歌 · 改良简谱示范</p>
           <div class="sheet-meta-bar">
-            <div class="sheet-meta-left">
+            <button type="button" class="sheet-meta-left" id="btnSheetMeta" data-i18n-title="metaTip">
               <span class="meta-key" id="sheetMetaKey">1 = D</span>
               <span class="meta-ts" id="sheetMetaTs">4/4</span>
               <span class="meta-tempo" id="sheetMetaTempo">♩ = 88</span>
-            </div>
+            </button>
             <div class="sheet-meta-right">
               <span class="sheet-composer" id="scoreComposer" contenteditable="true" spellcheck="false" data-placeholder="作曲 / 编配">传统曲目</span>
             </div>
@@ -253,80 +229,54 @@
       </article>
     </main>
 
-    <!-- Docked Quick-Edit Note Palette -->
-    <nav class="editor-dock no-print" aria-label="简谱音符编辑工具栏">
+    <!-- Note keyboard: tabs + digits. On phones it opens when a note is tapped. -->
+    <nav class="editor-dock no-print" id="editorDock" data-i18n-aria="dockAria">
       <div class="dock-inner">
-        <!-- Input Mode Switch -->
-        <div class="dock-group">
-          <button id="btnInputMode" class="mode-pill">
-            <span id="inputModeLabel">编辑</span>
-          </button>
-          <button id="btnSoundPreview" class="dock-btn active">
-            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
-            </svg>
-          </button>
+        <div class="kb" id="kb">
+          <div class="kb-tabs" role="tablist"><button role="tab" class="kb-tab" data-tab="pitch" data-i18n="tab_pitch"></button><button role="tab" class="kb-tab" data-tab="rhythm" data-i18n="tab_rhythm"></button><button role="tab" class="kb-tab" data-tab="expr" data-i18n="tab_expr"></button><button role="tab" class="kb-tab" data-tab="tech" data-i18n="tab_tech"></button><button role="tab" class="kb-tab" data-tab="bar" data-i18n="tab_bar"></button></div>
+          <div class="kb-panel" data-panel="pitch">
+            <button id="btnOctDown" class="kb-key " ><b><span class="dot-low">5</span></b><i data-i18n="k_octDown"></i></button>
+            <button id="btnOctUp" class="kb-key " ><b><span class="dot-high">5</span></b><i data-i18n="k_octUp"></i></button>
+            <button id="btnSharp" class="kb-key " ><b>♯</b><i data-i18n="k_sharp"></i></button>
+            <button id="btnFlat" class="kb-key " ><b>♭</b><i data-i18n="k_flat"></i></button>
+            <button id="btnTie" class="kb-key " ><b>⌒</b><i data-i18n="k_tie"></i></button>
+            <button id="btnInsertAfter" class="kb-key " ><b>+</b><i data-i18n="k_insert"></i></button>
+          </div>
+          <div class="kb-panel" data-panel="rhythm">
+            <button class="kb-key dur-btn" data-dur="4" id="btnDur4"><b><span class="">5</span> – – –</b><i data-i18n="k_d4"></i></button>
+            <button class="kb-key dur-btn" data-dur="2" id="btnDur2"><b><span class="">5</span> –</b><i data-i18n="k_d2"></i></button>
+            <button class="kb-key dur-btn" data-dur="1" id="btnDur1"><b><span class="">5</span></b><i data-i18n="k_d1"></i></button>
+            <button class="kb-key dur-btn" data-dur="0.5" id="btnDur05"><b><span class="ul1">5</span></b><i data-i18n="k_d05"></i></button>
+            <button class="kb-key dur-btn" data-dur="0.25" id="btnDur025"><b><span class="ul2">5</span></b><i data-i18n="k_d025"></i></button>
+            <button id="btnDot" class="kb-key " ><b>5·</b><i data-i18n="k_dot"></i></button>
+          </div>
+          <div class="kb-panel" data-panel="expr">
+            <button class="kb-key serif" data-quick="dyn:p"><b>p</b><i data-i18n="k_soft"></i></button>
+            <button class="kb-key serif" data-quick="dyn:mf"><b>mf</b><i data-i18n="k_mid"></i></button>
+            <button class="kb-key serif" data-quick="dyn:f"><b>f</b><i data-i18n="k_loud"></i></button>
+            <button class="kb-key" data-quick="hairpin:cresc"><b>&lt;</b><i data-i18n="k_cresc"></i></button>
+            <button class="kb-key" data-quick="hairpin:dim"><b>&gt;</b><i data-i18n="k_dim"></i></button>
+            <button id="btnExprMenu" class="kb-key " ><b>•••</b><i data-i18n="k_more"></i></button>
+          </div>
+          <div class="kb-panel kb-tech" data-panel="tech" id="techPanel"></div>
+          <div class="kb-panel" data-panel="bar">
+            <button id="btnInsertMeasureAfter" class="kb-key " ><b>+</b><i data-i18n="k_barAdd"></i></button>
+            <button id="btnToggleRepeatStart" class="kb-key " ><b>𝄆</b><i data-i18n="k_repStart"></i></button>
+            <button id="btnToggleRepeatEnd" class="kb-key " ><b>𝄇</b><i data-i18n="k_repEnd"></i></button>
+            <button id="btnToggleLineBreak" class="kb-key " ><b>↵</b><i data-i18n="k_break"></i></button>
+            <button id="btnReflow" class="kb-key " ><b>⇄</b><i data-i18n="k_reflow"></i></button>
+            <button id="btnDeleteMeasure" class="kb-key danger" ><b>×</b><i data-i18n="k_barDel"></i></button>
+          </div>
+          <div class="digit-pad" role="group" data-i18n-aria="digitsAria"><button class="digit-btn" data-degree="1">1</button><button class="digit-btn" data-degree="2">2</button><button class="digit-btn" data-degree="3">3</button><button class="digit-btn" data-degree="4">4</button><button class="digit-btn" data-degree="5">5</button><button class="digit-btn" data-degree="6">6</button><button class="digit-btn" data-degree="7">7</button><button class="digit-btn rest-btn" data-degree="0">0</button></div>
         </div>
 
-        <span class="dock-sep" aria-hidden="true"></span>
-
-        <!-- Digits 1..7 + 0 -->
-        <div class="dock-group digit-pad" role="group" aria-label="音级">
-          <button class="digit-btn" data-degree="1">1</button>
-          <button class="digit-btn" data-degree="2">2</button>
-          <button class="digit-btn" data-degree="3">3</button>
-          <button class="digit-btn" data-degree="4">4</button>
-          <button class="digit-btn" data-degree="5">5</button>
-          <button class="digit-btn" data-degree="6">6</button>
-          <button class="digit-btn" data-degree="7">7</button>
-          <button class="digit-btn rest-btn" data-degree="0">0</button>
-        </div>
-
-        <span class="dock-sep" aria-hidden="true"></span>
-
-        <!-- Octave & Accidentals -->
-        <div class="dock-group">
-          <button id="btnOctDown" class="dock-btn">↓·</button>
-          <button id="btnOctUp" class="dock-btn">↑·</button>
-          <button id="btnSharp" class="dock-btn">♯</button>
-          <button id="btnFlat" class="dock-btn">♭</button>
-        </div>
-
-        <span class="dock-sep" aria-hidden="true"></span>
-
-        <!-- Duration buttons -->
-        <div class="dock-group dur-group" role="group" aria-label="时值">
-          <button class="dur-btn" data-dur="4" id="btnDur4">1<span class="dur-sub">―――</span></button>
-          <button class="dur-btn" data-dur="2" id="btnDur2">2<span class="dur-sub">―</span></button>
-          <button class="dur-btn" data-dur="1" id="btnDur1">4<span class="dur-sub">♩</span></button>
-          <button class="dur-btn" data-dur="0.5" id="btnDur05">8<span class="dur-sub">_</span></button>
-          <button class="dur-btn" data-dur="0.25" id="btnDur025">16<span class="dur-sub">=</span></button>
-          <button id="btnDot" class="dock-btn">·</button>
-          <button id="btnTie" class="dock-btn">⌒</button>
-        </div>
-
-        <span class="dock-sep" aria-hidden="true"></span>
-
-        <!-- Modified Jianpu: Dynamics & Expression Trigger + Pipa Technique -->
-        <div class="dock-group">
-          <button id="btnExprMenu" class="dock-btn expr-trigger-btn">
-            <span class="expr-italic-icon" aria-hidden="true">mf</span>
-            <span id="btnExprLabel">力度·表情</span>
-          </button>
-          <select id="selTech" class="dock-select" aria-label="琵琶指法"></select>
-        </div>
-
-        <span class="dock-sep" aria-hidden="true"></span>
-
-        <!-- Structural & History Actions -->
-        <div class="dock-group">
-          <button id="btnInsertAfter" class="dock-btn">+</button>
-          <button id="btnDeleteNote" class="dock-btn">⌫</button>
-          <button id="btnAddMeasure" class="dock-btn text-btn">+ 小节</button>
-          <button id="btnMeasureMenu" class="dock-btn text-btn">小节 ▾</button>
-          <button id="btnUndo" class="dock-btn" disabled>↶</button>
-          <button id="btnRedo" class="dock-btn" disabled>↷</button>
+        <div class="mainbar" id="mainbar">
+          <div class="segmented edit-only" role="group" data-i18n-aria="modeTip">
+            <button class="seg-btn" data-input-mode="edit" data-i18n="modeEdit"></button>
+            <button class="seg-btn" data-input-mode="insert" data-i18n="modeInsert"></button>
+          </div>
+          <button id="btnDeleteNote" class="bar-btn edit-only"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5H9l-7 7 7 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1Z"/><path d="m17 9-6 6m0-6 6 6"/></svg></button>
+          <button id="btnEditToggle" class="bar-btn phone-only"><span id="editToggleLabel"></span></button>
         </div>
       </div>
 
@@ -334,7 +284,8 @@
       <div id="exprPopover" class="floating-popover expr-popover hidden" role="dialog" aria-label="力度与表情提示">
         <div class="popover-header-row">
           <span class="popover-title" id="exprPopoverTitle">力度 · 渐强渐弱 · 表情提示</span>
-          <button class="mini-clear-btn" id="btnClearExpr">清除本音表情</button>
+          <span class="row-gap"><button class="mini-clear-btn" id="btnClearExpr">清除本音表情</button>
+          <button class="icon-btn" id="btnCloseExpr" data-i18n-aria="close">×</button></span>
         </div>
 
         <div class="expr-section">
@@ -365,17 +316,6 @@
           </div>
         </div>
       </div>
-
-      <!-- Contextual Measure Barline Popover -->
-      <div id="measurePopover" class="floating-popover measure-popover hidden" role="menu">
-        <div class="popover-title" id="popoverMeasureTitle">第 1 小节</div>
-        <button class="popover-item" id="btnToggleRepeatStart"><span id="lblRepeatStart">切换开始反复记号</span><code>|:</code></button>
-        <button class="popover-item" id="btnToggleRepeatEnd"><span id="lblRepeatEnd">切换结束反复记号</span><code>:|</code></button>
-        <button class="popover-item" id="btnToggleLineBreak"><span id="lblLineBreak">切换小节后换行</span><code>↵</code></button>
-        <div class="popover-divider"></div>
-        <button class="popover-item" id="btnInsertMeasureAfter"><span id="lblInsertMeasure">在此后插入新小节</span><code>+</code></button>
-        <button class="popover-item danger" id="btnDeleteMeasure"><span id="lblDeleteMeasure">删除当前小节</span><code>×</code></button>
-      </div>
     </nav>
   </div>
 
@@ -391,6 +331,7 @@
     </div>
 
     <div class="drawer-body">
+      <button id="btnNewBlank" class="primary-btn full-w-btn lib-new">新建</button>
       <div class="drawer-section">
         <div class="section-label" id="libSavedLabel">我的乐谱</div>
         <div id="savedScoresList" class="score-list"></div>
@@ -403,6 +344,58 @@
     </div>
   </aside>
 
+  <!-- Settings -->
+  <aside id="settingsDrawer" class="drawer drawer-right hidden no-print" role="dialog" data-i18n-aria="settings">
+    <div class="drawer-header">
+      <h2 data-i18n="settings">设置</h2>
+      <button class="icon-btn" id="btnCloseSettings" data-i18n-aria="close">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="section-label" data-i18n="setScore"></div>
+        <label class="set-row " id="chipKey"><span data-i18n="setKey"></span><select id="selKey"></select></label>
+        <label class="set-row " id="chipTimeSig"><span data-i18n="setTime"></span><select id="selTimeSig"></select></label>
+        <div class="set-row phone-only"><span data-i18n="setTempo"></span><span id="slotBpm"></span></div>
+        <label class="set-row " id="chipOctave"><span data-i18n="setOctave"></span><select id="selOctaveShift">
+              <option value="-1" id="optOctLow">低音域 (8vb)</option>
+              <option value="0" selected id="optOctStd">标准音域</option>
+              <option value="1" id="optOctHigh">高音域 (8va)</option>
+            </select></label>
+      </div>
+      <div class="drawer-section">
+        <div class="section-label" data-i18n="setPlay"></div>
+        <label class="set-row " id="chipInstrument"><span data-i18n="setSound"></span><select id="selInstrument">
+              <option value="pipa" selected id="optInstPipa">琵琶拨弦</option>
+              <option value="piano" id="optInstPiano">柔和钢琴</option>
+              <option value="sine" id="optInstSine">纯净音色</option>
+            </select></label>
+        <div class="set-row phone-only"><span data-i18n="setMetroLoop"></span><span id="slotPlayOpts" class="row-gap"></span></div>
+        <div class="set-row"><span data-i18n="setPreview"></span><button id="btnSoundPreview" class="switch" role="switch" data-i18n-aria="setPreview"></button></div>
+      </div>
+      <div class="drawer-section">
+        <div class="section-label" data-i18n="setShow"></div>
+        <div class="chip-grid">
+          <button id="btnToggleExpr" class="toggle-chip"></button>
+          <button id="btnToggleTech" class="toggle-chip"></button>
+          <button id="btnToggleLyrics" class="toggle-chip"></button>
+          <button id="btnToggleMeasureNums" class="toggle-chip"></button>
+        </div>
+        <button id="btnTheme" class="set-row set-link"><span data-i18n="setTheme"></span><span><svg id="themeIconSun" class="icon-sm hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-17.07 7.07 1.41-1.41m11.32-11.32 1.41-1.41"/>
+          </svg>
+          <svg id="themeIconMoon" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg></span></button>
+      </div>
+      <div class="drawer-section">
+        <div class="section-label" data-i18n="setHelp"></div>
+        <button id="btnTour" class="set-row set-link"><span data-i18n="tourReplay"></span><span>›</span></button>
+        <button id="btnShortcuts" class="set-row set-link desktop-only"><span data-i18n="shortcutsTitle"></span><span>›</span></button>
+      </div>
+    </div>
+  </aside>
+
   <!-- Import / Export Modal -->
   <div id="exportModal" class="modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
     <div class="modal-card">
@@ -411,15 +404,22 @@
         <button class="icon-btn" id="btnCloseExport" aria-label="关闭">×</button>
       </div>
       <div class="modal-body">
-        <div class="export-actions-row">
-          <button id="btnPrintPdf" class="primary-btn">打印 / 保存 PDF</button>
-          <button id="btnCopyText" class="secondary-btn">复制文本简谱</button>
-          <button id="btnDownloadJson" class="secondary-btn">下载 JSON 工程</button>
-          <label class="secondary-btn file-btn">
-            <span id="lblLoadJson">导入 JSON</span>
-            <input id="inputLoadJson" type="file" accept=".json,application/json" hidden />
-          </label>
+        <div class="page-previews" id="pagePreviews" aria-live="polite"></div>
+        <div class="export-main">
+          <button id="btnSavePdf" class="primary-btn" data-i18n="savePdf" disabled>保存 PDF</button>
+          <button id="btnSaveImages" class="secondary-btn" disabled>保存图片</button>
         </div>
+        <details class="export-more">
+          <summary data-i18n="exportMore">更多格式与导入</summary>
+          <div class="export-actions-row">
+            <button id="btnPrintPdf" class="secondary-btn">打印</button>
+            <button id="btnCopyText" class="secondary-btn">复制文本简谱</button>
+            <button id="btnDownloadJson" class="secondary-btn">下载 JSON 工程</button>
+            <label class="secondary-btn file-btn">
+              <span id="lblLoadJson">导入 JSON</span>
+              <input id="inputLoadJson" type="file" accept=".json,application/json" hidden />
+            </label>
+          </div>
 
         <div class="text-jianpu-box">
           <div class="box-header">
@@ -429,6 +429,7 @@
           <textarea id="txtJianpu" spellcheck="false" rows="9" placeholder="1=D 4/4&#10;| {Andante dolce} [p] 3 3_ 5_ [&lt;] 6_ 1'_ 1'_ 6_ | [mp] 5 5_ 6_ [&gt;] 5 - |"></textarea>
           <p class="muted-xs" id="txtJianpuHint">语法：音符 <code>1–7</code>、休止 <code>0</code>、升降 <code>#</code>/<code>b</code>、高低八度 <code>'</code>/<code>,</code>、减时线 <code>_</code>/<code>__</code>、附点 <code>.</code>、延音 <code>-</code>、连音 <code>~</code>、力度 <code>[mf]</code>、渐强/渐弱 <code>[&lt;]</code>/<code>[&gt;]</code>、表情 <code>{Allegro}</code> 或 <code>{柔和}</code>、小节线 <code>|</code>。</p>
         </div>
+        </details>
       </div>
     </div>
   </div>
@@ -447,6 +448,6 @@
   <!-- Toast Stack -->
   <div id="toastStack" class="toast-stack no-print" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=3"></script>
 </body>
 </html>

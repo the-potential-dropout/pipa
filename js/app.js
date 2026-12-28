@@ -25,10 +25,15 @@ import {
   SAMPLE_TEMPLATES,
 } from './samples.js';
 import { t } from './i18n.js';
+import { WalkthroughTour } from './tour.js';
+import { renderPages, pagesToPdf } from './pages.js';
 
 const STORAGE_KEY_SCORES = 'pipa_jianpu_scores_v1';
 const STORAGE_KEY_ACTIVE = 'pipa_jianpu_active_v1';
 const STORAGE_KEY_PREFS  = 'pipa_jianpu_prefs_v1';
+
+// Phones get a bottom bar and a note keyboard that opens on demand.
+const phoneQuery = window.matchMedia('screen and (max-width: 760px), screen and (max-height: 480px)');
 
 const clone = obj => JSON.parse(JSON.stringify(obj));
 
@@ -54,6 +59,10 @@ const state = {
   pendingLiveNote: null,
   micActive: false,
   saveTimer: null,
+  kbOpen: false,          // phone only: is the note keyboard open?
+  kbTab: 'pitch',
+  pages: null,            // rendered export pages
+  exportRun: 0,
 };
 
 const audio = new AudioEngine();
@@ -88,6 +97,7 @@ const els = {
   btnLoop: $('btnLoop'),
   btnShare: $('btnShare'),
   btnShareLabel: $('btnShareLabel'),
+  btnTour: $('btnTour'),
   btnLang: $('btnLang'),
   btnShortcuts: $('btnShortcuts'),
   btnTheme: $('btnTheme'),
@@ -149,8 +159,6 @@ const els = {
   saveStatus: $('saveStatus'),
   footerHint: $('footerHint'),
 
-  btnInputMode: $('btnInputMode'),
-  inputModeLabel: $('inputModeLabel'),
   btnSoundPreview: $('btnSoundPreview'),
   btnOctDown: $('btnOctDown'),
   btnOctUp: $('btnOctUp'),
@@ -164,12 +172,8 @@ const els = {
   btnDot: $('btnDot'),
   btnTie: $('btnTie'),
   btnExprMenu: $('btnExprMenu'),
-  btnExprLabel: $('btnExprLabel'),
-  selTech: $('selTech'),
   btnInsertAfter: $('btnInsertAfter'),
   btnDeleteNote: $('btnDeleteNote'),
-  btnAddMeasure: $('btnAddMeasure'),
-  btnMeasureMenu: $('btnMeasureMenu'),
   btnUndo: $('btnUndo'),
   btnRedo: $('btnRedo'),
 
@@ -188,13 +192,6 @@ const els = {
   inputCustomExpr: $('inputCustomExpr'),
   btnApplyCustomExpr: $('btnApplyCustomExpr'),
 
-  measurePopover: $('measurePopover'),
-  popoverMeasureTitle: $('popoverMeasureTitle'),
-  lblRepeatStart: $('lblRepeatStart'),
-  lblRepeatEnd: $('lblRepeatEnd'),
-  lblLineBreak: $('lblLineBreak'),
-  lblInsertMeasure: $('lblInsertMeasure'),
-  lblDeleteMeasure: $('lblDeleteMeasure'),
   btnToggleRepeatStart: $('btnToggleRepeatStart'),
   btnToggleRepeatEnd: $('btnToggleRepeatEnd'),
   btnToggleLineBreak: $('btnToggleLineBreak'),
@@ -230,10 +227,53 @@ const els = {
   btnCloseShortcuts: $('btnCloseShortcuts'),
 
   toastStack: $('toastStack'),
+
+  transport: $('transport'),
+  mainbar: $('mainbar'),
+  slotBpm: $('slotBpm'),
+  slotPlayOpts: $('slotPlayOpts'),
+  editorDock: $('editorDock'),
+  techPanel: $('techPanel'),
+  btnEditToggle: $('btnEditToggle'),
+  editToggleLabel: $('editToggleLabel'),
+  btnCloseExpr: $('btnCloseExpr'),
+  btnMicOptions: $('btnMicOptions'),
+  micOptions: $('micOptions'),
+  btnSheetMeta: $('btnSheetMeta'),
+  btnSettings: $('btnSettings'),
+  settingsDrawer: $('settingsDrawer'),
+  btnCloseSettings: $('btnCloseSettings'),
+  pagePreviews: $('pagePreviews'),
+  btnSavePdf: $('btnSavePdf'),
+  btnSaveImages: $('btnSaveImages'),
 };
 
 const waveCtx = els.waveCanvas.getContext('2d');
 const tr = (key, vars) => t(state.lang, key, vars);
+
+const tour = new WalkthroughTour({
+  getLang: () => state.lang,
+  getStrings: () => ({
+    steps: tr('tourSteps').map(step => (phoneQuery.matches && step.phone ? { ...step, body: step.phone } : step)),
+    skip: tr('tourSkip'),
+    back: tr('tourBack'),
+    next: tr('tourNext'),
+    finish: tr('tourFinish'),
+    stepCount: tr('tourStepCount'),
+  }),
+  onToggleLang: () => {
+    state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    savePrefs();
+    applyLanguage();
+    renderScore();
+  },
+  // The tour opens the note keyboard for the step that explains it.
+  onStep: id => {
+    if (id === 'keyboard') setKbTab('pitch');
+    setKeyboardOpen(id === 'keyboard');
+  },
+  onFinish: () => setKeyboardOpen(false),
+});
 
 // ---------------------------------------------------------------------------
 // Initialization
@@ -243,11 +283,65 @@ function init() {
   loadPrefs();
   loadScores();
   bindEvents();
+  placeControls();
   applyLanguage();
+  setKbTab(state.kbTab);
   syncHeaderControls();
   renderScore();
   syncDockState();
   drawFlatWave();
+
+  // Launch interactive walkthrough once for first-time visitors
+  if (!tour.hasCompleted()) {
+    setTimeout(() => tour.start(0), 380);
+  }
+
+  window.__pipaReady = true;
+  try { sessionStorage.removeItem('pipa_recovered'); } catch {}
+}
+
+/** Moves shared controls between the desktop top bar and the phone bottom bar / settings. */
+function placeControls() {
+  if (phoneQuery.matches) {
+    els.mainbar.prepend(els.btnMic, els.btnPlay);
+    els.slotBpm.append(els.bpmStepper);
+    els.slotPlayOpts.append(els.btnMetronome, els.btnLoop);
+  } else {
+    els.transport.append(els.btnMic, els.btnPlay, els.bpmStepper, els.btnMetronome, els.btnLoop);
+  }
+  setKeyboardOpen(false);
+}
+
+function setKeyboardOpen(open) {
+  state.kbOpen = open && phoneQuery.matches;
+  document.body.classList.toggle('kb-open', state.kbOpen);
+  els.editToggleLabel.textContent = state.kbOpen ? tr('editDone') : tr('editStart');
+  els.btnEditToggle.setAttribute('aria-expanded', String(state.kbOpen));
+  if (!state.kbOpen) els.exprPopover.classList.add('hidden');
+  updateDockHeight();
+  if (state.kbOpen) revealNote(state.selectedNoteId);
+}
+
+function setKbTab(tab) {
+  state.kbTab = tab;
+  document.querySelectorAll('.kb-tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  });
+  document.querySelectorAll('.kb-panel').forEach(el => el.classList.toggle('hidden', el.dataset.panel !== tab));
+  els.exprPopover.classList.add('hidden');
+  updateDockHeight();
+}
+
+function updateDockHeight() {
+  document.documentElement.style.setProperty('--dock-h', `${els.editorDock.offsetHeight}px`);
+}
+
+/** Scrolls a note clear of the header and dock (their sizes are in its scroll-margin). */
+function revealNote(noteId) {
+  if (!noteId) return;
+  els.scoreCanvas.querySelector(`.note-slot[data-note-id="${noteId}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
 }
 
 function populateStaticSelects() {
@@ -260,15 +354,18 @@ function populateStaticSelects() {
     .join('');
 }
 
-function populateLocalizedTechSelect() {
-  const current = els.selTech.value;
-  els.selTech.innerHTML = PIPA_TECHNIQUES
-    .map(item => {
-      const label = state.lang === 'zh' ? item.zh : item.en;
-      return `<option value="${item.id}">${item.symbol ? `${item.symbol} ` : ''}${label}</option>`;
-    })
-    .join('');
-  els.selTech.value = current || '';
+function renderTechPanel() {
+  els.techPanel.innerHTML = '';
+  PIPA_TECHNIQUES.forEach(item => {
+    const zh = state.lang === 'zh';
+    const btn = document.createElement('button');
+    btn.className = 'kb-key';
+    btn.dataset.tech = item.id;
+    btn.title = zh ? `${item.zh} — ${item.descZh}` : `${item.en} — ${item.descEn}`;
+    btn.innerHTML = `<b>${item.symbol || '∅'}</b><i>${escapeHtml(item.id ? (zh ? item.zh.split(' ')[0] : item.en) : tr('k_none'))}</i>`;
+    btn.addEventListener('click', () => setTechnique(item.id));
+    els.techPanel.appendChild(btn);
+  });
 }
 
 function renderExpressionPopoverOptions() {
@@ -351,6 +448,12 @@ function renderShortcutsList() {
 function applyLanguage() {
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
   document.title = tr('pageTitle');
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = tr(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => el.setAttribute('aria-label', tr(el.dataset.i18nAria)));
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = tr(el.dataset.i18nTitle);
+    el.setAttribute('aria-label', el.title);
+  });
 
   els.brandSubLabel.textContent = tr('brandSub');
   els.btnScores.title = tr('scoresTooltip');
@@ -411,7 +514,6 @@ function applyLanguage() {
   els.btnToggleLyrics.title = tr('chipLyricsTip');
   els.btnToggleMeasureNums.textContent = tr('chipBarNum');
   els.btnToggleMeasureNums.title = tr('chipBarNumTip');
-  els.btnReflow.textContent = tr('chipReflow');
   els.btnReflow.title = tr('chipReflowTip');
   els.btnNewBlank.textContent = tr('chipNew');
   els.btnNewBlank.title = tr('chipNewTip');
@@ -425,8 +527,6 @@ function applyLanguage() {
   els.footerHint.innerHTML = tr('footerHint');
 
   // Dock
-  els.btnInputMode.title = tr('modeTip');
-  els.inputModeLabel.textContent = state.inputMode === 'insert' ? tr('modeInsert') : tr('modeEdit');
   els.btnSoundPreview.title = tr('soundTip');
   document.querySelector('.rest-btn').title = tr('restTitle');
   els.btnOctDown.title = tr('octDownTip');
@@ -440,18 +540,15 @@ function applyLanguage() {
   els.btnDur025.title = tr('durSixteenth');
   els.btnDot.title = tr('dotTip');
   els.btnTie.title = tr('tieTip');
-  els.btnExprLabel.textContent = tr('exprBtnLabel');
   els.btnExprMenu.title = tr('exprBtnTip');
-  els.selTech.title = tr('techTip');
-  populateLocalizedTechSelect();
+  renderTechPanel();
   els.btnInsertAfter.title = tr('insertAfterTip');
   els.btnDeleteNote.title = tr('deleteNoteTip');
-  els.btnAddMeasure.textContent = tr('addBarLabel');
-  els.btnAddMeasure.title = tr('addBarTip');
-  els.btnMeasureMenu.textContent = tr('barMenuLabel');
-  els.btnMeasureMenu.title = tr('barMenuTip');
+  els.btnDeleteNote.setAttribute('aria-label', tr('deleteNoteTip'));
   els.btnUndo.title = tr('undoTip');
   els.btnRedo.title = tr('redoTip');
+  [els.btnUndo, els.btnRedo, els.btnLibrary, els.btnShare, els.btnLang, els.btnMetronome, els.btnLoop]
+    .forEach(b => b.setAttribute('aria-label', b.title));
 
   // Expression popover labels
   els.exprPopoverTitle.textContent = tr('exprPopoverTitle');
@@ -464,12 +561,13 @@ function applyLanguage() {
   els.inputCustomExpr.placeholder = tr('exprCustomPlaceholder');
   els.btnApplyCustomExpr.textContent = tr('exprCustomApply');
 
-  // Measure popover
-  els.lblRepeatStart.textContent = tr('mRepeatStart');
-  els.lblRepeatEnd.textContent = tr('mRepeatEnd');
-  els.lblLineBreak.textContent = tr('mLineBreak');
-  els.lblInsertMeasure.textContent = tr('mInsertAfter');
-  els.lblDeleteMeasure.textContent = tr('mDelete');
+  els.btnToggleRepeatStart.title = tr('mRepeatStart');
+  els.btnToggleRepeatEnd.title = tr('mRepeatEnd');
+  els.btnToggleLineBreak.title = tr('mLineBreak');
+  els.btnInsertMeasureAfter.title = tr('mInsertAfter');
+  els.btnDeleteMeasure.title = tr('mDelete');
+  els.editToggleLabel.textContent = state.kbOpen ? tr('editDone') : tr('editStart');
+  updateImagesButton();
 
   // Library drawer
   els.libTitle.textContent = tr('libTitle');
@@ -538,8 +636,10 @@ function loadScores() {
     const raw = localStorage.getItem(STORAGE_KEY_SCORES);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length) {
-        state.scores = parsed;
+      if (Array.isArray(parsed)) {
+        // One damaged entry must not stop the others from loading.
+        state.scores = parsed.filter(sc => sc && Array.isArray(sc.measures) &&
+          sc.measures.length && sc.measures.every(ms => ms && Array.isArray(ms.notes)));
       }
     }
   } catch {}
@@ -547,13 +647,11 @@ function loadScores() {
   if (!state.scores.length) {
     state.scores = [createJasmineFlower()];
   } else {
-    // Upgrade untouched starter sample_jasmine so returning visitors see the new Modified Jianpu markings
+    // Give returning visitors the newer starter markings, but only if they never changed
+    // that score: replacing an edited one would throw away their notes.
     const jIdx = state.scores.findIndex(s => s.id === 'sample_jasmine');
-    if (jIdx >= 0) {
-      const hasAnyExpr = state.scores[jIdx].measures.some(m =>
-        m.notes.some(n => n.dyn || n.hairpin || n.expr)
-      );
-      if (!hasAnyExpr) state.scores[jIdx] = createJasmineFlower();
+    if (jIdx >= 0 && isUntouchedOldStarter(state.scores[jIdx])) {
+      state.scores[jIdx] = createJasmineFlower();
     }
   }
 
@@ -561,6 +659,33 @@ function loadScores() {
   try { activeId = localStorage.getItem(STORAGE_KEY_ACTIVE); } catch {}
   const found = state.scores.find(s => s.id === activeId) || state.scores[0];
   setActiveScore(found, false);
+}
+
+function isUntouchedOldStarter(score) {
+  const starter = createJasmineFlower();
+  const hasAnyExpr = score.measures.some(m => m.notes.some(n => n.dyn || n.hairpin || n.expr));
+  const shape = sc => JSON.stringify(sc.measures.map(m => [
+    !!m.repeatStart, !!m.repeatEnd, !!m.breakAfter,
+    m.notes.map(n => [n.degree, n.octave || 0, n.accidental || '', n.duration, n.tech || '', n.lyric || '', !!n.tie]),
+  ]));
+  return !hasAnyExpr && score.title === starter.title && score.key === starter.key &&
+    score.timeSignature === starter.timeSignature && score.bpm === starter.bpm &&
+    shape(score) === shape(starter);
+}
+
+/** Writes to storage now. Returns false if the browser refused. */
+function saveNow() {
+  clearTimeout(state.saveTimer);
+  state.saveTimer = null;
+  try {
+    localStorage.setItem(STORAGE_KEY_SCORES, JSON.stringify(state.scores));
+    localStorage.setItem(STORAGE_KEY_ACTIVE, state.score.id);
+    els.saveStatus.textContent = tr('savedLocal');
+    return true;
+  } catch {
+    els.saveStatus.textContent = tr('saveFailed');
+    return false;
+  }
 }
 
 function persistScores() {
@@ -572,15 +697,7 @@ function persistScores() {
 
   els.saveStatus.textContent = tr('saving');
   clearTimeout(state.saveTimer);
-  state.saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_SCORES, JSON.stringify(state.scores));
-      localStorage.setItem(STORAGE_KEY_ACTIVE, state.score.id);
-      els.saveStatus.textContent = tr('savedLocal');
-    } catch {
-      els.saveStatus.textContent = tr('saveFailed');
-    }
-  }, 180);
+  state.saveTimer = setTimeout(saveNow, 180);
 }
 
 function setActiveScore(score, resetSave = true) {
@@ -736,7 +853,8 @@ function renderScore() {
       mEl.appendChild(numEl);
 
       const beatSum = measureBeatSum(measure);
-      if (Math.abs(beatSum - ts.beatsPerMeasure) > 0.01 && measure.notes.length > 0) {
+      const unfinished = idx === s.measures.length - 1 && beatSum < ts.beatsPerMeasure;   // still being written
+      if (Math.abs(beatSum - ts.beatsPerMeasure) > 0.01 && measure.notes.length > 0 && !unfinished) {
         const warnEl = document.createElement('span');
         warnEl.className = 'measure-beat-warn no-print';
         warnEl.textContent = `${beatSum}/${ts.beatsPerMeasure}`;
@@ -962,6 +1080,8 @@ function createNoteSlotElement(note) {
 
   slot.addEventListener('click', () => {
     selectNote(note.id, true);
+    if (phoneQuery.matches && !state.kbOpen) setKeyboardOpen(true);
+    else revealNote(note.id);
   });
 
   return slot;
@@ -1059,8 +1179,11 @@ function syncHeaderControls() {
   els.btnToggleMeasureNums.setAttribute('aria-pressed', String(state.showMeasureNums));
   els.btnSoundPreview.classList.toggle('active', state.soundPreview);
 
-  els.btnInputMode.classList.toggle('insert', state.inputMode === 'insert');
-  els.inputModeLabel.textContent = state.inputMode === 'insert' ? tr('modeInsert') : tr('modeEdit');
+  els.btnSoundPreview.setAttribute('aria-checked', String(state.soundPreview));
+  document.querySelectorAll('[data-input-mode]').forEach(b => {
+    b.classList.toggle('active', b.dataset.inputMode === state.inputMode);
+    b.setAttribute('aria-pressed', String(b.dataset.inputMode === state.inputMode));
+  });
 
   updateUndoRedoButtons();
 }
@@ -1082,7 +1205,15 @@ function syncDockState() {
   const { dotted } = decomposeDuration(note ? note.duration : 1);
   els.btnDot.classList.toggle('active', dotted);
   els.btnTie.classList.toggle('active', Boolean(note && note.tie));
-  els.selTech.value = note?.tech || '';
+  document.querySelectorAll('[data-tech]').forEach(b => b.classList.toggle('active', b.dataset.tech === (note?.tech || '')));
+  document.querySelectorAll('[data-quick]').forEach(b => {
+    const [field, value] = b.dataset.quick.split(':');
+    b.classList.toggle('active', Boolean(note && note[field] === value));
+  });
+  const measure = findNoteLocation(state.selectedNoteId)?.measure;
+  els.btnToggleRepeatStart.classList.toggle('active', Boolean(measure?.repeatStart));
+  els.btnToggleRepeatEnd.classList.toggle('active', Boolean(measure?.repeatEnd));
+  els.btnToggleLineBreak.classList.toggle('active', Boolean(measure?.breakAfter));
   const hasExpr = Boolean(note && (note.dyn || note.hairpin || note.expr));
   els.btnExprMenu.classList.toggle('has-expr', hasExpr);
 
@@ -1124,6 +1255,7 @@ function applyDegree(degree) {
   }
 
   pushHistory();
+  delete note.auto;
   note.degree = degree;
   if (degree === 0) {
     note.octave = 0;
@@ -1247,12 +1379,24 @@ function clearNoteExpression() {
   showToast(tr('toastClearedExpr'));
 }
 
+function isBarFullFor(loc, note) {
+  const beats = getTimeSignature(state.score.timeSignature).beatsPerMeasure;
+  return loc.measureIndex === state.score.measures.length - 1 &&
+    loc.noteIndex === loc.measure.notes.length - 1 &&
+    measureBeatSum(loc.measure) + note.duration > beats + 0.01;
+}
+
 function insertNoteAfterSelection(newNote = null) {
   const loc = findNoteLocation(state.selectedNoteId);
   const noteToInsert = newNote || createNote({ degree: 1, duration: state.insertDuration });
   pushHistory();
 
-  if (loc) {
+  if (loc && loc.measure.notes.every(n => n.auto)) {
+    loc.measure.notes = [noteToInsert];   // first real note replaces the placeholder rests
+  } else if (loc && isBarFullFor(loc, noteToInsert)) {
+    // Typing past the end of the last bar starts a new one.
+    state.score.measures.push({ id: makeId(), notes: [noteToInsert], repeatStart: false, repeatEnd: false, breakAfter: false });
+  } else if (loc) {
     loc.measure.notes.splice(loc.noteIndex + 1, 0, noteToInsert);
   } else {
     const last = state.score.measures[state.score.measures.length - 1];
@@ -1263,6 +1407,7 @@ function insertNoteAfterSelection(newNote = null) {
   state.selectedNoteId = noteToInsert.id;
   renderScore();
   syncDockState();
+  revealNote(noteToInsert.id);
   persistScores();
   if (state.soundPreview && noteToInsert.degree !== 0) {
     audio.previewNote(noteToInsert, state.score.key, state.score.octaveShift || 0);
@@ -1301,7 +1446,7 @@ function addMeasure(afterSelected = false) {
   pushHistory();
   const newMeasure = {
     id: makeId(),
-    notes: [createNote({ degree: 0, duration: 1 })],
+    notes: [createNote({ degree: 0, duration: 1, auto: true })],
     repeatStart: false,
     repeatEnd: false,
     breakAfter: false,
@@ -1317,7 +1462,7 @@ function addMeasure(afterSelected = false) {
   renderScore();
   syncDockState();
   persistScores();
-  showToast(tr('toastAddBar'));
+  revealNote(state.selectedNoteId);
 }
 
 function reflowMeasures() {
@@ -1355,6 +1500,7 @@ async function toggleMic() {
   }
 
   stopPlayback();
+  setKeyboardOpen(false);
   syncMicSettings();
   els.micDeck.classList.remove('collapsed');
 
@@ -1430,7 +1576,7 @@ function handleLivePitch(data) {
 
 function handlePendingNote(pending) {
   state.pendingLiveNote = pending;
-  const lastMeasureEl = els.scoreCanvas.querySelector('.measure:last-of-type .measure-notes');
+  const lastMeasureEl = [...els.scoreCanvas.querySelectorAll('.measure-notes')].pop();
   if (!lastMeasureEl) return;
   const existing = lastMeasureEl.querySelector('.ghost-live');
   if (existing) existing.remove();
@@ -1470,6 +1616,7 @@ function handleMicNoteDetected(detected) {
       last = { id: makeId(), notes: [], repeatStart: false, repeatEnd: false, breakAfter: false };
       state.score.measures.push(last);
     }
+    if (last.notes.length && last.notes.every(n => n.auto)) last.notes = [];
     const currentSum = measureBeatSum(last);
     if (currentSum > 0 && currentSum + newNote.duration > ts.beatsPerMeasure + 0.01) {
       if (state.score.measures.length % 4 === 0) last.breakAfter = true;
@@ -1494,7 +1641,7 @@ function handleMicNoteDetected(detected) {
   });
 
   const slot = els.scoreCanvas.querySelector(`.note-slot[data-note-id="${newNote.id}"]`);
-  slot?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  slot?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
 }
 
 function drawFlatWave() {
@@ -1545,6 +1692,7 @@ function togglePlayback() {
     return;
   }
   if (state.micActive) mic.stop();
+  setKeyboardOpen(false);
 
   els.btnPlay.classList.add('active');
   els.playIcon.classList.add('hidden');
@@ -1552,7 +1700,8 @@ function togglePlayback() {
   els.btnPlayLabel.textContent = tr('stop');
 
   audio.playScore(state.score, {
-    startNoteId: state.selectedNoteId,
+    // With the last note selected (as after recording) play the whole piece, not one note.
+    startNoteId: getAdjacentNote(state.selectedNoteId, 1) ? state.selectedNoteId : null,
     onNoteActive: noteId => highlightPlayingNote(noteId),
     onComplete: () => stopPlayback(),
   });
@@ -1581,7 +1730,7 @@ function closeOverlays() {
   els.libraryDrawer.classList.add('hidden');
   els.exportModal.classList.add('hidden');
   els.shortcutsModal.classList.add('hidden');
-  els.measurePopover.classList.add('hidden');
+  els.settingsDrawer.classList.add('hidden');
   els.exprPopover.classList.add('hidden');
 }
 
@@ -1601,11 +1750,21 @@ function renderLibraryLists() {
     item.addEventListener('click', e => {
       if (e.target.classList.contains('score-item-del')) {
         e.stopPropagation();
-        state.scores = state.scores.filter(x => x.id !== s.id);
-        if (state.score.id === s.id) setActiveScore(state.scores[0], true);
-        else localStorage.setItem(STORAGE_KEY_SCORES, JSON.stringify(state.scores));
+        const at = state.scores.findIndex(x => x.id === s.id);
+        const wasActive = state.score.id === s.id;
+        state.scores.splice(at, 1);
+        if (wasActive) setActiveScore(state.scores[0], true);
+        saveNow();
         renderLibraryLists();
-        showToast(tr('libDeletedToast'));
+        showToast(tr('libDeletedToast'), false, {
+          label: tr('undo'),
+          run: () => {
+            state.scores.splice(at, 0, s);
+            if (wasActive) setActiveScore(s, true);
+            saveNow();
+            renderLibraryLists();
+          },
+        });
         return;
       }
       setActiveScore(s, true);
@@ -1638,30 +1797,130 @@ function renderLibraryLists() {
   });
 }
 
-function openExportModal() {
+async function openExportModal() {
+  stopPlayback();
   els.txtJianpu.value = exportScoreToText(state.score);
   els.drawerBackdrop.classList.remove('hidden');
   els.exportModal.classList.remove('hidden');
+
+  // Pages are drawn up front so saving is instant (phones only allow sharing right after a tap).
+  const run = ++state.exportRun;
+  setPages(null);
+  els.pagePreviews.innerHTML = `<p class="muted-sm">${escapeHtml(tr('pagesDrawing'))}</p>`;
+  try {
+    const pages = await renderPages(clone(state.score), {
+      expr: state.showExpr, tech: state.showTech, lyrics: state.showLyrics, measureNums: state.showMeasureNums,
+    }, tr('phTitle'));
+    if (run !== state.exportRun) return;
+    setPages(pages);
+  } catch (err) {
+    console.error(err);
+    if (run !== state.exportRun) return;
+    els.pagePreviews.innerHTML = `<p class="muted-sm">${escapeHtml(tr('pagesError'))}</p>`;
+  }
+}
+
+function setPages(pages) {
+  document.querySelectorAll('.page-thumb img').forEach(img => URL.revokeObjectURL(img.src));
+  state.pages = pages;
+  els.btnSavePdf.disabled = els.btnSaveImages.disabled = !pages;
+  updateImagesButton();
+  if (!pages) return;
+  els.pagePreviews.innerHTML = '';
+  pages.forEach((page, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'page-thumb';
+    btn.title = tr('savePageTip', { i: i + 1 });
+    btn.setAttribute('aria-label', btn.title);
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(page.jpeg);
+    img.alt = '';
+    const label = document.createElement('span');
+    label.textContent = `${i + 1} / ${pages.length}`;
+    btn.append(img, label);
+    btn.addEventListener('click', () => saveImages([i]));
+    els.pagePreviews.appendChild(btn);
+  });
+}
+
+function updateImagesButton() {
+  const n = state.pages?.length || 0;
+  els.btnSaveImages.textContent = n > 1 ? tr('saveImagesN', { n }) : tr('saveImage');
+}
+
+function exportName() {
+  return (state.score.title || 'pipa').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'pipa';
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function saveImages(indexes) {
+  if (!state.pages) return;
+  const total = state.pages.length;
+  const files = indexes.map(i => new File([state.pages[i].png],
+    total > 1 ? `${exportName()}_${i + 1}.png` : `${exportName()}.png`, { type: 'image/png' }));
+
+  // On phones the share sheet is the way to put pictures in the photo library.
+  if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    try {
+      await navigator.share({ files });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+  for (let i = 0; i < files.length; i++) {
+    if (i) await new Promise(r => setTimeout(r, 350));   // browsers drop simultaneous downloads
+    downloadBlob(files[i], files[i].name);
+  }
+  showToast(tr('toastImages', { n: files.length }));
+}
+
+async function savePdf() {
+  if (!state.pages) return;
+  downloadBlob(await pagesToPdf(state.pages, state.score.title || tr('phTitle')), `${exportName()}.pdf`);
+  showToast(tr('toastPdf'));
+}
+
+function openSettings() {
+  closeOverlays();
+  els.drawerBackdrop.classList.remove('hidden');
+  els.settingsDrawer.classList.remove('hidden');
 }
 
 function openShortcutsModal() {
+  closeOverlays();
   els.drawerBackdrop.classList.remove('hidden');
   els.shortcutsModal.classList.remove('hidden');
 }
 
 function toggleExprPopover() {
-  els.measurePopover.classList.add('hidden');
   const willOpen = els.exprPopover.classList.contains('hidden');
   els.exprPopover.classList.toggle('hidden', !willOpen);
   if (willOpen) renderExpressionPopoverOptions();
 }
 
-function showToast(msg, isError = false) {
+function showToast(msg, isError = false, action = null) {
   const el = document.createElement('div');
   el.className = 'toast' + (isError ? ' error' : '');
   el.textContent = msg;
-  els.toastStack.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  if (action) {
+    const btn = document.createElement('button');
+    btn.textContent = action.label;
+    btn.addEventListener('click', () => { action.run(); el.remove(); });
+    el.appendChild(btn);
+  }
+  els.toastStack.replaceChildren(el);   // one at a time keeps small screens clear
+  setTimeout(() => el.remove(), action ? 7000 : 3200);
 }
 
 function escapeHtml(str) {
@@ -1683,11 +1942,32 @@ function bindEvents() {
   els.btnCloseShortcuts.addEventListener('click', closeOverlays);
   els.drawerBackdrop.addEventListener('click', closeOverlays);
 
+  els.btnTour.addEventListener('click', () => {
+    closeOverlays();
+    tour.start(0);
+  });
+  els.btnSettings.addEventListener('click', openSettings);
+  els.btnSheetMeta.addEventListener('click', openSettings);
+  els.btnCloseSettings.addEventListener('click', closeOverlays);
+  els.btnSavePdf.addEventListener('click', savePdf);
+  els.btnSaveImages.addEventListener('click', () => saveImages(state.pages.map((_, i) => i)));
+  els.btnMicOptions.addEventListener('click', () => {
+    const open = els.micOptions.classList.toggle('hidden') === false;
+    els.btnMicOptions.setAttribute('aria-expanded', String(open));
+  });
+
+  phoneQuery.addEventListener('change', placeControls);
+  new ResizeObserver(updateDockHeight).observe(els.editorDock);
+  // Phones can close a tab without warning, so write any pending edit straight away.
+  const flush = () => { if (state.saveTimer) saveNow(); };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   els.btnLang.addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
     savePrefs();
     applyLanguage();
     renderScore();
+    if (tour.active) tour.render();
   });
 
   els.btnMic.addEventListener('click', toggleMic);
@@ -1788,6 +2068,10 @@ function bindEvents() {
     const blank = createBlankScore();
     state.scores.unshift(blank);
     setActiveScore(blank, true);
+    state.inputMode = 'insert';
+    syncHeaderControls();
+    closeOverlays();
+    setKeyboardOpen(true);
     showToast(tr('libNewToast'));
   });
 
@@ -1806,10 +2090,20 @@ function bindEvents() {
   });
 
   // Dock controls
-  els.btnInputMode.addEventListener('click', () => {
-    state.inputMode = state.inputMode === 'edit' ? 'insert' : 'edit';
-    syncHeaderControls();
-    showToast(state.inputMode === 'insert' ? tr('toastModeInsert') : tr('toastModeEdit'));
+  document.querySelectorAll('[data-input-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.inputMode = btn.dataset.inputMode;
+      syncHeaderControls();
+      showToast(state.inputMode === 'insert' ? tr('toastModeInsert') : tr('toastModeEdit'));
+    });
+  });
+  document.querySelectorAll('.kb-tab').forEach(btn => btn.addEventListener('click', () => setKbTab(btn.dataset.tab)));
+  document.querySelectorAll('[data-quick]').forEach(btn => {
+    btn.addEventListener('click', () => toggleNoteField(...btn.dataset.quick.split(':')));
+  });
+  els.btnEditToggle.addEventListener('click', () => {
+    stopPlayback();
+    setKeyboardOpen(!state.kbOpen);
   });
   els.btnSoundPreview.addEventListener('click', () => {
     state.soundPreview = !state.soundPreview;
@@ -1830,10 +2124,8 @@ function bindEvents() {
   els.btnFlat.addEventListener('click', () => toggleAccidental('b'));
   els.btnDot.addEventListener('click', toggleDot);
   els.btnTie.addEventListener('click', toggleTie);
-  els.selTech.addEventListener('change', () => setTechnique(els.selTech.value));
   els.btnInsertAfter.addEventListener('click', () => insertNoteAfterSelection());
   els.btnDeleteNote.addEventListener('click', deleteSelectedNote);
-  els.btnAddMeasure.addEventListener('click', () => addMeasure(false));
   els.btnUndo.addEventListener('click', undo);
   els.btnRedo.addEventListener('click', redo);
 
@@ -1843,6 +2135,7 @@ function bindEvents() {
     toggleExprPopover();
   });
   els.btnClearExpr.addEventListener('click', clearNoteExpression);
+  els.btnCloseExpr.addEventListener('click', () => els.exprPopover.classList.add('hidden'));
   els.btnApplyCustomExpr.addEventListener('click', () => {
     setNoteExpr(els.inputCustomExpr.value);
   });
@@ -1853,20 +2146,9 @@ function bindEvents() {
     }
   });
 
-  // Measure popover
-  els.btnMeasureMenu.addEventListener('click', e => {
-    e.stopPropagation();
-    els.exprPopover.classList.add('hidden');
-    const loc = findNoteLocation(state.selectedNoteId);
-    if (!loc) return;
-    els.popoverMeasureTitle.textContent = tr('measureLabel', { n: loc.measureIndex + 1 });
-    els.measurePopover.classList.toggle('hidden');
-  });
   document.addEventListener('click', e => {
-    if (!els.measurePopover.contains(e.target) && e.target !== els.btnMeasureMenu) {
-      els.measurePopover.classList.add('hidden');
-    }
-    if (!els.exprPopover.contains(e.target) && !els.btnExprMenu.contains(e.target)) {
+    // Buttons inside redraw themselves on click, so a detached target was also inside.
+    if (e.target.isConnected && !els.exprPopover.contains(e.target) && !els.btnExprMenu.contains(e.target)) {
       els.exprPopover.classList.add('hidden');
     }
   });
@@ -1876,8 +2158,8 @@ function bindEvents() {
     pushHistory();
     loc.measure.repeatStart = !loc.measure.repeatStart;
     renderScore();
+    syncDockState();
     persistScores();
-    els.measurePopover.classList.add('hidden');
   });
   els.btnToggleRepeatEnd.addEventListener('click', () => {
     const loc = findNoteLocation(state.selectedNoteId);
@@ -1885,8 +2167,8 @@ function bindEvents() {
     pushHistory();
     loc.measure.repeatEnd = !loc.measure.repeatEnd;
     renderScore();
+    syncDockState();
     persistScores();
-    els.measurePopover.classList.add('hidden');
   });
   els.btnToggleLineBreak.addEventListener('click', () => {
     const loc = findNoteLocation(state.selectedNoteId);
@@ -1894,12 +2176,11 @@ function bindEvents() {
     pushHistory();
     loc.measure.breakAfter = !loc.measure.breakAfter;
     renderScore();
+    syncDockState();
     persistScores();
-    els.measurePopover.classList.add('hidden');
   });
   els.btnInsertMeasureAfter.addEventListener('click', () => {
     addMeasure(true);
-    els.measurePopover.classList.add('hidden');
   });
   els.btnDeleteMeasure.addEventListener('click', () => {
     const loc = findNoteLocation(state.selectedNoteId);
@@ -1911,7 +2192,6 @@ function bindEvents() {
     renderScore();
     syncDockState();
     persistScores();
-    els.measurePopover.classList.add('hidden');
   });
 
   // Export / Import modal
@@ -1932,13 +2212,7 @@ function bindEvents() {
     }
   });
   els.btnDownloadJson.addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(state.score, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(state.score.title || 'pipa-score').replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.jianpu.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([JSON.stringify(state.score, null, 2)], { type: 'application/json' }), `${exportName()}.jianpu.json`);
     showToast(tr('toastJsonDl'));
   });
   els.inputLoadJson.addEventListener('change', async () => {
@@ -1968,6 +2242,12 @@ function bindEvents() {
     if (parsed.key) state.score.key = parsed.key;
     if (parsed.timeSignature) state.score.timeSignature = parsed.timeSignature;
     if (parsed.bpm) state.score.bpm = parsed.bpm;
+    // The text format has no lyrics or fingerings, so keep them when the notes still line up.
+    const before = getAllNotes();
+    const after = parsed.measures.flatMap(m => m.notes);
+    if (before.length === after.length) {
+      after.forEach((n, i) => { n.lyric = n.lyric || before[i].lyric || ''; n.tech = n.tech || before[i].tech || ''; });
+    }
     state.score.measures = parsed.measures;
     state.selectedNoteId = getFirstNote()?.id || null;
     syncHeaderControls();
@@ -2004,6 +2284,9 @@ function handleKeydown(e) {
     return;
   }
 
+  if (!els.drawerBackdrop.classList.contains('hidden')) return;
+  if ((e.key === ' ' || e.key === 'Enter') && tag === 'BUTTON' && e.target.matches(':focus-visible')) return;
+
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     if (e.shiftKey) redo();
@@ -2015,6 +2298,8 @@ function handleKeydown(e) {
     redo();
     return;
   }
+
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
 
   if (e.key >= '0' && e.key <= '7') {
     e.preventDefault();

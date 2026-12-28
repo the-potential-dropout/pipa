@@ -17,8 +17,16 @@ https://the-potential-dropout.github.io/pipa/
 - **实时麦克风识谱**：开启麦克风（`M`）后使用 YIN 基频检测将旋律实时转写到简谱，支持波形图、音准指针、`转写简谱 / 校音器` 双模式、节奏对齐（`1/16` / `1/8` / `1/4`）、灵敏度与自动休止符。
 - **琵琶指法与歌词行**：内置 `弹 ˊ`、`挑 ˋ`、`轮 ↻`、`滚 ※`、`扫 彡`、`拂 彳`、`摇 ～`、`泛 ○`、`揉 ⌇`、`推 ↑`、`拉 ↓` 指法记号，以及逐音可编辑歌词。
 - **中英双语切换 & 宣纸/砚台主题**：右上角一键切换 **中文 / EN**，支持浅色宣纸与深色砚台主题，并内置打印/保存 PDF 样式。
+- **PDF 与图片导出**：乐谱自动排成 A4 页面，可保存为一个多页 PDF，或每页一张 PNG 图片（手机上通过系统分享面板存入相册）。
+- **手机优先的编辑体验**：点音符即弹出带文字标签的音符键盘（音高 / 节奏 / 表情 / 指法 / 小节），无需横向滑动；首次访问有新手引导，可在设置里重看。
 - **导入导出**：支持纯文本改良简谱（含 `[mf]`、`[<]`、`[>]`、`{Andante dolce}` 等标记）相互解析与复制、JSON 工程导入导出、浏览器本地自动保存。
+
+## 发布说明
+
+每次发布前，请把 `index.html` 中所有的 `?v=` 版本号加一（样式、入口脚本、import map 与恢复脚本），避免浏览器混用新旧缓存文件而导致乐谱空白。
 
 ## English Summary
 
-An editable **Modified Jianpu** studio with a Chinese-default UI and live **`中文 / EN`** toggle, real-time YIN microphone melody transcription, piano-style dynamics (`ppp`–`fff`, `sfz`, `fp`), SVG crescendo/diminuendo hairpins (`<`, `>`), tempo & emotion prompts (`Allegro`, `Andante`, `Adagio`, `dolce`, `espressivo`, plus custom text) that are actually performed during Web Audio playback, optional pipa fingerings, lyrics, Rice Paper/Inkstone themes, JSON & text Jianpu import/export, and print-to-PDF output.
+An editable **Modified Jianpu** studio with a Chinese-default UI and live **`中文 / EN`** toggle, real-time YIN microphone melody transcription, piano-style dynamics (`ppp`–`fff`, `sfz`, `fp`), SVG crescendo/diminuendo hairpins (`<`, `>`), tempo & emotion prompts (`Allegro`, `Andante`, `Adagio`, `dolce`, `espressivo`, plus custom text) that are actually performed during Web Audio playback, optional pipa fingerings, lyrics, Rice Paper/Inkstone themes, JSON & text Jianpu import/export, and one-tap export to a multi-page PDF or one PNG per page.
+
+Before each deploy, bump every `?v=` in `index.html` so browsers never mix cached files from two releases (that is what once made the notes disappear).
