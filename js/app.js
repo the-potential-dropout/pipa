@@ -1505,9 +1505,11 @@ async function toggleMic() {
   els.micDeck.classList.remove('collapsed');
 
   try {
+    audio.setMicActive(true);
     await mic.start();
     showToast(tr('micStartedToast'));
   } catch (err) {
+    audio.setMicActive(false);
     els.micDeck.classList.add('collapsed');
     const msg = err?.name === 'NotAllowedError'
       ? tr('micDeniedToast')
@@ -1518,6 +1520,7 @@ async function toggleMic() {
 
 function handleMicStateChange(active) {
   state.micActive = active;
+  audio.setMicActive(active);
   els.btnMic.classList.toggle('active', active);
   els.btnMicLabel.textContent = active ? tr('listening') : tr('listen');
   if (!active) {
@@ -1704,6 +1707,10 @@ function togglePlayback() {
     startNoteId: getAdjacentNote(state.selectedNoteId, 1) ? state.selectedNoteId : null,
     onNoteActive: noteId => highlightPlayingNote(noteId),
     onComplete: () => stopPlayback(),
+    onBlocked: () => {
+      stopPlayback();
+      showToast(tr('toastNoSound'), true);
+    },
   });
 }
 
@@ -1961,7 +1968,11 @@ function bindEvents() {
   // Phones can close a tab without warning, so write any pending edit straight away.
   const flush = () => { if (state.saveTimer) saveNow(); };
   window.addEventListener('pagehide', flush);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flush();
+    // A context left over from before the phone was locked can come back silent.
+    else if (!audio.isPlaying) audio.reset();
+  });
   els.btnLang.addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
     savePrefs();

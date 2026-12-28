@@ -1,6 +1,24 @@
 // Web Audio playback engine with a realistic plucked Pipa-inspired synth
 import { jianpuToMidi, midiToFreq, getDynamicGain, TEMPO_MARKS } from './theory.js';
 
+// Older iPhones have no navigator.audioSession. Looping a silent clip in an <audio> element
+// moves the page to the media channel there, which the silent switch does not mute.
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function silentClipUrl() {
+  const rate = 8000, samples = rate / 2;
+  const view = new DataView(new ArrayBuffer(44 + samples));
+  const text = (at, str) => [...str].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); view.setUint32(4, 36 + samples, true); text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate, true);
+  view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+  text(36, 'data'); view.setUint32(40, samples, true);
+  for (let i = 0; i < samples; i++) view.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([view], { type: 'audio/wav' }));
+}
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -13,9 +31,59 @@ export class AudioEngine {
     this.metronomeEnabled = false;
     this.loop = false;
     this.a4 = 440;
+    this.micActive = false;
+    this.silentClip = null;
+    this.playToken = 0;
+  }
+
+  // Phones mute Web Audio in silent mode unless the page says it is playing media.
+  _useMediaChannel() {
+    if (this.micActive) return;
+    if (navigator.audioSession) {
+      try {
+        if (navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+      } catch {}
+    } else if (isIOS) {
+      if (!this.silentClip) {
+        this.silentClip = new Audio(silentClipUrl());
+        this.silentClip.loop = true;
+      }
+      if (this.silentClip.paused) this.silentClip.play().catch(() => {});
+    }
+  }
+
+  // Call before the microphone opens and after it closes: recording needs a different
+  // audio session, and iOS often leaves the old context silent afterwards.
+  setMicActive(active) {
+    if (this.micActive === active) return;
+    this.micActive = active;
+    if (active) this.silentClip?.pause();
+    if (navigator.audioSession) {
+      try { navigator.audioSession.type = active ? 'play-and-record' : 'playback'; } catch {}
+    }
+    this.reset();
+  }
+
+  // Drop the context so the next sound starts on a fresh one.
+  reset() {
+    this.stop();
+    this.ctx?.close().catch(() => {});
+    this.ctx = null;
+  }
+
+  // Resolves true once the clock really advances; "running" alone is not proof on iOS.
+  async _clockRuns(ctx, timeoutMs) {
+    const from = ctx.currentTime;
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
+      if (ctx.state === 'running' && ctx.currentTime > from) return true;
+      await new Promise(done => setTimeout(done, 15));
+    }
+    return false;
   }
 
   ensureContext() {
+    this._useMediaChannel();
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
@@ -36,7 +104,8 @@ export class AudioEngine {
       this.reverbNode.connect(wetGain);
       wetGain.connect(this.ctx.destination);
     }
-    if (this.ctx.state === 'suspended') {
+    // iOS also reports "interrupted" after a call, Siri or a screen lock.
+    if (this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -243,9 +312,25 @@ export class AudioEngine {
    * Play a score starting from a specific note ID (or from beginning).
    * Respects ties by merging sustained note durations.
    */
-  playScore(score, options = {}) {
+  async playScore(score, options = {}) {
     this.stop();
-    const ctx = this.ensureContext();
+    const token = this.playToken;
+    this.isPlaying = true;
+    let ctx = this.ensureContext();
+    let ready = await this._clockRuns(ctx, 1000);
+    if (token !== this.playToken) return;
+    if (!ready) {
+      this.ctx = null;
+      ctx.close().catch(() => {});
+      ctx = this.ensureContext();
+      ready = await this._clockRuns(ctx, 1500);
+      if (token !== this.playToken) return;
+    }
+    if (!ready) {
+      this.reset();
+      options.onBlocked?.();
+      return;
+    }
     const { startNoteId = null, onNoteActive, onComplete } = options;
 
     const flat = [];
@@ -277,8 +362,6 @@ export class AudioEngine {
     let skipTieSound = false;
     const clickTimes = [];
     let totalBeats = 0;
-
-    this.isPlaying = true;
 
     for (let i = startIndex; i < flat.length; i++) {
       const note = flat[i];
@@ -410,7 +493,7 @@ export class AudioEngine {
     const endTimer = window.setTimeout(() => {
       if (!this.isPlaying) return;
       if (this.loop) {
-        this.playScore(score, { startNoteId: null, onNoteActive, onComplete });
+        this.playScore(score, { ...options, startNoteId: null });
       } else {
         this.isPlaying = false;
         onNoteActive?.(null);
@@ -422,6 +505,7 @@ export class AudioEngine {
 
   stop() {
     this.isPlaying = false;
+    this.playToken++;
     for (const t of this.timers) window.clearTimeout(t);
     this.timers = [];
     for (const node of this.activeNodes) {
