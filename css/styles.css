@@ -2416,3 +2416,34 @@ button, select, input, summary, label {
 @media print {
   .app-shell { padding-bottom: 0; }
 }
+
+/* iPhone silent mode hint */
+.silent-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 640px;
+  margin: 10px auto 0;
+  width: calc(100% - 24px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.silent-hint.hidden { display: none; }
+.silent-hint .icon { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.silent-hint span { flex: 1; }
+.silent-hint button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

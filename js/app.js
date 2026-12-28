@@ -31,6 +31,7 @@ import { renderPages, pagesToPdf } from './pages.js';
 const STORAGE_KEY_SCORES = 'pipa_jianpu_scores_v1';
 const STORAGE_KEY_ACTIVE = 'pipa_jianpu_active_v1';
 const STORAGE_KEY_PREFS  = 'pipa_jianpu_prefs_v1';
+const STORAGE_KEY_SILENT_HINT = 'pipa_silent_hint_seen';
 
 // Phones get a bottom bar and a note keyboard that opens on demand.
 const phoneQuery = window.matchMedia('screen and (max-width: 760px), screen and (max-height: 480px)');
@@ -81,6 +82,8 @@ const els = {
   brandSubLabel: $('brandSubLabel'),
   btnScores: $('btnScores'),
   btnLibrary: $('btnLibrary'),
+  silentHint: $('silentHint'),
+  btnSilentHintOk: $('btnSilentHintOk'),
   btnLibraryLabel: $('btnLibraryLabel'),
   btnMic: $('btnMic'),
   btnMicLabel: $('btnMicLabel'),
@@ -622,6 +625,23 @@ function savePrefs() {
       instrument: audio.instrument,
     }));
   } catch {}
+}
+
+// "Request Desktop Website" makes an iPhone claim to be a Mac, so check the screen size too.
+function isIPhone() {
+  return /iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 &&
+      Math.min(screen.width, screen.height) < 500);
+}
+
+function setupSilentHint() {
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(STORAGE_KEY_SILENT_HINT) === '1'; } catch {}
+  els.silentHint.classList.toggle('hidden', dismissed || !isIPhone());
+  els.btnSilentHintOk.addEventListener('click', () => {
+    els.silentHint.classList.add('hidden');
+    try { localStorage.setItem(STORAGE_KEY_SILENT_HINT, '1'); } catch {}
+  });
 }
 
 function applyTheme(theme) {
@@ -1940,6 +1960,7 @@ function escapeHtml(str) {
 // Event Wiring
 // ---------------------------------------------------------------------------
 function bindEvents() {
+  setupSilentHint();
   els.btnScores.addEventListener('click', openLibrary);
   els.btnLibrary.addEventListener('click', openLibrary);
   els.btnCloseLibrary.addEventListener('click', closeOverlays);
