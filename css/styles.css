@@ -2447,3 +2447,64 @@ button, select, input, summary, label {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Transpose to C */
+.to-c-btn {
+  flex: none;
+  min-height: 36px;
+  margin-left: auto;
+  padding: 4px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.to-c-btn:hover { background: var(--accent-soft); }
+.to-c-options { display: grid; gap: 10px; }
+.to-c-option {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.to-c-option:hover { border-color: var(--accent); background: var(--accent-soft); }
+.to-c-option b { font-size: 16px; }
+.to-c-option span { color: var(--ink-secondary); font-size: 14px; line-height: 1.5; }
+@media screen and (max-width: 760px), screen and (max-height: 480px) {
+  .to-c-btn, .version-btn { min-height: 40px; }
+}
+
+/* Versions of one tune */
+.to-c-keep { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
+.to-c-keep input { width: 20px; height: 20px; accent-color: var(--accent); }
+.version-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.version-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.version-btn {
+  min-height: 36px;
+  padding: 4px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.version-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.version-bar.hidden, .export-scope.hidden { display: none; }
+.export-scope { margin-bottom: 14px; }
+.export-scope .seg-btn { flex: 1; min-height: 40px; }
+.to-c-option:disabled { opacity: 0.45; pointer-events: none; }
+.to-c-options p { margin: 0; }
+.to-c-option .to-c-preview { color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: 0.04em; }

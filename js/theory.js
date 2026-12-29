@@ -192,6 +192,63 @@ export function jianpuToMidi(note, keyLabel = 'D', octaveShift = 0) {
   return midi;
 }
 
+// Rewrite one note for another key so it keeps its pitch.
+// Spelled by letter name (4 in F is B♭, so in C it becomes ♭7, not ♯6).
+function respell(note, fromKey, fromShift, toKey, toShift) {
+  const midi = jianpuToMidi(note, fromKey, fromShift);
+  if (midi === null) return null;
+  const letters = 'CDEFGAB';
+  const degree = Math.max(1, Math.min(7, note.degree)) - 1;
+  let step = (letters.indexOf(fromKey[0]) + degree - letters.indexOf(toKey[0]) + 7) % 7;
+  const rel = midi - (getKeySignature(toKey).tonicMidi + toShift * 12);
+  let acc = (((rel - MAJOR_SCALE_OFFSETS[step]) % 12) + 18) % 12 - 6;
+  const natural = MAJOR_SCALE_OFFSETS.indexOf(((rel % 12) + 12) % 12);
+  if (natural >= 0) { step = natural; acc = 0; }   // a plain digit beats ♯3, ♭4, ♯7, ♭1
+  else if (Math.abs(acc) > 1) { step = MAJOR_SCALE_OFFSETS.indexOf((((rel - 1) % 12) + 12) % 12); acc = 1; }
+  return {
+    degree: step + 1,
+    accidental: acc === 1 ? '#' : acc === -1 ? 'b' : '',
+    octave: Math.round((rel - acc - MAJOR_SCALE_OFFSETS[step]) / 12),
+  };
+}
+
+function respellScore(score, toKey, toShift) {
+  const next = score.measures.flatMap(m => m.notes)
+    .map(n => respell(n, score.key, score.octaveShift || 0, toKey, toShift));
+  return next.some(n => n && Math.abs(n.octave) > 2) ? null : next;
+}
+
+function applySpelling(score, next) {
+  score.measures.flatMap(m => m.notes).forEach((n, i) => { if (next[i]) Object.assign(n, next[i]); });
+}
+
+// Same sound, new numbers. Returns false (score untouched) if no range fits within two octave dots.
+export function rewriteScoreInC(score) {
+  for (const shift of [score.octaveShift || 0, 0, 1, -1]) {
+    const next = respellScore(score, 'C', shift);
+    if (!next) continue;
+    applySpelling(score, next);
+    score.key = 'C';
+    score.octaveShift = shift;
+    return true;
+  }
+  return false;
+}
+
+// Move the tune so its tonic lands on C. `realKey` is the key it actually sounds in,
+// which can differ from the written 1=. Returns false (score untouched) if it can't be written.
+export function moveScoreToC(score, realKey = score.key) {
+  if (realKey !== score.key) {
+    const dots = list => list.reduce((sum, n) => sum + (n ? Math.abs(n.octave) : 0), 0);
+    const best = [0, -1, 1, -2, 2].map(shift => respellScore(score, realKey, shift))
+      .filter(Boolean).sort((a, b) => dots(a) - dots(b))[0];
+    if (!best) return false;
+    applySpelling(score, best);
+  }
+  score.key = 'C';
+  return true;
+}
+
 export function decomposeDuration(duration) {
   const d = roundBeat(duration);
   if (d >= 4)    return { underlines: 0, dotted: false, dashes: 3 };

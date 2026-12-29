@@ -1,6 +1,8 @@
 // pipa · 改良简谱 — Main Application Controller
 import {
   KEY_SIGNATURES,
+  rewriteScoreInC,
+  moveScoreToC,
   TIME_SIGNATURES,
   PIPA_TECHNIQUES,
   DYNAMICS,
@@ -64,6 +66,7 @@ const state = {
   kbTab: 'pitch',
   pages: null,            // rendered export pages
   exportRun: 0,
+  exportAll: false,       // export every version of the tune, not only the open one
 };
 
 const audio = new AudioEngine();
@@ -155,6 +158,22 @@ const els = {
   scoreSubtitle: $('scoreSubtitle'),
   scoreComposer: $('scoreComposer'),
   sheetMetaKey: $('sheetMetaKey'),
+  btnToC: $('btnToC'),
+  chkKeepOriginal: $('chkKeepOriginal'),
+  versionBar: $('versionBar'),
+  exportScope: $('exportScope'),
+  btnScopeOne: $('btnScopeOne'),
+  btnScopeAll: $('btnScopeAll'),
+  toCModal: $('toCModal'),
+  btnCloseToC: $('btnCloseToC'),
+  btnToCMove: $('btnToCMove'),
+  btnToCRewrite: $('btnToCRewrite'),
+  selRealKey: $('selRealKey'),
+  toCKeyHint: $('toCKeyHint'),
+  toCMovePreview: $('toCMovePreview'),
+  toCRewritePreview: $('toCRewritePreview'),
+  toCMoveDesc: $('toCMoveDesc'),
+  toCRewriteDesc: $('toCRewriteDesc'),
   sheetMetaTs: $('sheetMetaTs'),
   sheetMetaTempo: $('sheetMetaTempo'),
   scoreCanvas: $('scoreCanvas'),
@@ -831,6 +850,7 @@ function renderScore() {
   if (document.activeElement !== els.scoreComposer) els.scoreComposer.textContent = s.composer || '';
 
   els.sheetMetaKey.textContent = `1 = ${s.key}`;
+  renderVersionBar();
   els.sheetMetaTs.textContent = s.timeSignature;
   els.sheetMetaTempo.textContent = `♩ = ${s.bpm}`;
 
@@ -1757,6 +1777,7 @@ function closeOverlays() {
   els.libraryDrawer.classList.add('hidden');
   els.exportModal.classList.add('hidden');
   els.shortcutsModal.classList.add('hidden');
+  els.toCModal.classList.add('hidden');
   els.settingsDrawer.classList.add('hidden');
   els.exprPopover.classList.add('hidden');
 }
@@ -1827,6 +1848,16 @@ function renderLibraryLists() {
 async function openExportModal() {
   stopPlayback();
   els.txtJianpu.value = exportScoreToText(state.score);
+  const count = getVersions().length;
+  if (count < 2) state.exportAll = false;
+  els.exportScope.classList.toggle('hidden', count < 2);
+  els.btnScopeOne.textContent = tr('scopeOne', { key: `1=${state.score.key}` });
+  els.btnScopeAll.textContent = count === 2 ? tr('scopeBoth') : tr('scopeAll', { n: count });
+  [[els.btnScopeOne, !state.exportAll], [els.btnScopeAll, state.exportAll]].forEach(([btn, on]) => {
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  els.btnPrintPdf.classList.toggle('hidden', state.exportAll);   // printing only sees the open score
   els.drawerBackdrop.classList.remove('hidden');
   els.exportModal.classList.remove('hidden');
 
@@ -1835,16 +1866,26 @@ async function openExportModal() {
   setPages(null);
   els.pagePreviews.innerHTML = `<p class="muted-sm">${escapeHtml(tr('pagesDrawing'))}</p>`;
   try {
-    const pages = await renderPages(clone(state.score), {
-      expr: state.showExpr, tech: state.showTech, lyrics: state.showLyrics, measureNums: state.showMeasureNums,
-    }, tr('phTitle'));
-    if (run !== state.exportRun) return;
+    const show = { expr: state.showExpr, tech: state.showTech, lyrics: state.showLyrics, measureNums: state.showMeasureNums };
+    const pages = [];
+    for (const version of exportVersions()) {
+      const drawn = await renderPages(clone(version.score), show, tr('phTitle'));
+      if (run !== state.exportRun) return;
+      drawn.forEach((page, i) => pages.push({ ...page, version, num: i + 1, of: drawn.length }));
+    }
     setPages(pages);
   } catch (err) {
     console.error(err);
     if (run !== state.exportRun) return;
     els.pagePreviews.innerHTML = `<p class="muted-sm">${escapeHtml(tr('pagesError'))}</p>`;
   }
+}
+
+/** The versions being exported, each with the file name it should get. */
+function exportVersions() {
+  const all = getVersions();
+  if (!state.exportAll) return all.filter(v => v.score.id === state.score.id).map(v => ({ ...v, name: exportName() }));
+  return all.map(v => ({ ...v, name: `${exportName(v.score)}_${v.label.replace(' ', '')}` }));
 }
 
 function setPages(pages) {
@@ -1863,7 +1904,7 @@ function setPages(pages) {
     img.src = URL.createObjectURL(page.jpeg);
     img.alt = '';
     const label = document.createElement('span');
-    label.textContent = `${i + 1} / ${pages.length}`;
+    label.textContent = (state.exportAll ? `${page.version.label} · ` : '') + `${page.num} / ${page.of}`;
     btn.append(img, label);
     btn.addEventListener('click', () => saveImages([i]));
     els.pagePreviews.appendChild(btn);
@@ -1872,11 +1913,13 @@ function setPages(pages) {
 
 function updateImagesButton() {
   const n = state.pages?.length || 0;
+  const pdfs = new Set(state.pages?.map(p => p.version.name)).size;
+  els.btnSavePdf.textContent = pdfs > 1 ? tr('savePdfN', { n: pdfs }) : tr('savePdf');
   els.btnSaveImages.textContent = n > 1 ? tr('saveImagesN', { n }) : tr('saveImage');
 }
 
-function exportName() {
-  return (state.score.title || 'pipa').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'pipa';
+function exportName(score = state.score) {
+  return (score.title || 'pipa').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'pipa';
 }
 
 function downloadBlob(blob, name) {
@@ -1890,38 +1933,141 @@ function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-async function saveImages(indexes) {
-  if (!state.pages) return;
-  const total = state.pages.length;
-  const files = indexes.map(i => new File([state.pages[i].png],
-    total > 1 ? `${exportName()}_${i + 1}.png` : `${exportName()}.png`, { type: 'image/png' }));
-
+/** Shares the files on phones, downloads them elsewhere. Returns false if the person cancelled. */
+async function deliverFiles(files) {
   // On phones the share sheet is the way to put pictures in the photo library.
   if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
     try {
       await navigator.share({ files });
-      return;
+      return false;
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (err?.name === 'AbortError') return false;
     }
   }
   for (let i = 0; i < files.length; i++) {
     if (i) await new Promise(r => setTimeout(r, 350));   // browsers drop simultaneous downloads
     downloadBlob(files[i], files[i].name);
   }
-  showToast(tr('toastImages', { n: files.length }));
+  return true;
+}
+
+async function saveImages(indexes) {
+  if (!state.pages) return;
+  const files = indexes.map(i => state.pages[i]).map(p => new File([p.png],
+    p.of > 1 ? `${p.version.name}_${p.num}.png` : `${p.version.name}.png`, { type: 'image/png' }));
+  if (await deliverFiles(files)) showToast(tr('toastImages', { n: files.length }));
 }
 
 async function savePdf() {
   if (!state.pages) return;
-  downloadBlob(await pagesToPdf(state.pages, state.score.title || tr('phTitle')), `${exportName()}.pdf`);
-  showToast(tr('toastPdf'));
+  const groups = new Map();
+  state.pages.forEach(p => groups.set(p.version, [...(groups.get(p.version) || []), p]));
+  const files = await Promise.all([...groups].map(async ([version, pages]) => new File(
+    [await pagesToPdf(pages, version.score.title || tr('phTitle'))], `${version.name}.pdf`, { type: 'application/pdf' })));
+  if (files.length === 1) {
+    downloadBlob(files[0], files[0].name);
+    showToast(tr('toastPdf'));
+  } else if (await deliverFiles(files)) {
+    showToast(tr('toastPdfN', { n: files.length }));
+  }
 }
 
 function openSettings() {
   closeOverlays();
   els.drawerBackdrop.classList.remove('hidden');
   els.settingsDrawer.classList.remove('hidden');
+}
+
+// Versions of one tune (the original and its transposed copies) share a `family` id.
+function getVersions() {
+  const family = state.score.family || state.score.id;
+  const list = state.scores
+    .map(s => (s.id === state.score.id ? state.score : s))
+    .filter(s => (s.family || s.id) === family);
+  const seen = {};
+  return list.map(score => {
+    const n = seen[score.key] = (seen[score.key] || 0) + 1;
+    return { score, label: `1=${score.key}` + (n > 1 ? ` (${n})` : '') };
+  });
+}
+
+function renderVersionBar() {
+  const versions = getVersions();
+  els.versionBar.classList.toggle('hidden', versions.length < 2);
+  els.versionBar.replaceChildren(...versions.map(({ score, label }) => {
+    const btn = document.createElement('button');
+    const active = score.id === state.score.id;
+    btn.type = 'button';
+    btn.className = 'version-btn' + (active ? ' active' : '');
+    btn.textContent = label;
+    btn.setAttribute('aria-pressed', String(active));
+    btn.addEventListener('click', () => { if (score.id !== state.score.id) setActiveScore(score, true); });
+    return btn;
+  }));
+}
+
+function openToCModal() {
+  closeOverlays();
+  els.selRealKey.innerHTML = els.selKey.innerHTML;
+  els.selRealKey.value = state.score.key;
+  updateToCModal();
+  els.chkKeepOriginal.checked = true;
+  els.drawerBackdrop.classList.remove('hidden');
+  els.toCModal.classList.remove('hidden');
+}
+
+/** The first few notes of a score as text, so each choice shows what it will give. */
+function previewDigits(score) {
+  return score.measures.flatMap(m => m.notes).filter(n => n.degree).slice(0, 8)
+    .map(n => ({ '#': '♯', b: '♭' }[n.accidental] || '') + n.degree +
+      (n.octave > 0 ? "'" : ',').repeat(Math.abs(n.octave || 0))).join(' ');
+}
+
+function updateToCModal() {
+  const written = state.score.key;
+  const real = els.selRealKey.value;
+  const nothingToDo = written === 'C' && real === 'C';
+  els.toCKeyHint.textContent = nothingToDo ? tr('toCAlready') : tr('toCKeyHint', { key: written });
+  els.toCMoveDesc.textContent = tr('toCMoveDesc', { key: real });
+  els.toCRewriteDesc.textContent = tr('toCRewriteDesc');
+  els.btnToCMove.disabled = real === 'C';
+  els.btnToCRewrite.disabled = written === 'C';
+  [[els.toCMovePreview, sc => moveScoreToC(sc, real)], [els.toCRewritePreview, rewriteScoreInC]].forEach(([el, change]) => {
+    const copy = clone(state.score);
+    el.textContent = change(copy) ? previewDigits(copy) : '';
+  });
+}
+
+function transposeToC(keepSound) {
+  closeOverlays();
+  const next = clone(state.score);
+  if (!(keepSound ? rewriteScoreInC(next) : moveScoreToC(next, els.selRealKey.value))) {
+    showToast(tr('toCRange'), true);
+    return;
+  }
+  if (els.chkKeepOriginal.checked) {
+    persistScores();   // the original must be in the list before its copy joins it
+    state.score.family = next.family = state.score.family || state.score.id;
+    next.id = 'score_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    state.scores.splice(state.scores.findIndex(s => s.id === state.score.id) + 1, 0, next);
+    setActiveScore(next, true);
+    showToast(tr('toCKept'));
+    return;
+  }
+  stopPlayback();
+  pushHistory();
+  state.score = next;
+  syncMicSettings();
+  syncHeaderControls();
+  renderScore();
+  syncDockState();
+  persistScores();
+  const mark = state.history[state.history.length - 1];
+  showToast(tr('toCDone'), false, {
+    label: tr('undo'),
+    // Only undo the transposition itself, not a later edit.
+    run: () => { if (state.history[state.history.length - 1] === mark) undo(); },
+  });
 }
 
 function openShortcutsModal() {
@@ -1976,8 +2122,18 @@ function bindEvents() {
   });
   els.btnSettings.addEventListener('click', openSettings);
   els.btnSheetMeta.addEventListener('click', openSettings);
+  els.btnToC.addEventListener('click', openToCModal);
+  els.selRealKey.addEventListener('change', updateToCModal);
+  els.btnCloseToC.addEventListener('click', closeOverlays);
+  els.btnToCMove.addEventListener('click', () => transposeToC(false));
+  els.btnToCRewrite.addEventListener('click', () => transposeToC(true));
   els.btnCloseSettings.addEventListener('click', closeOverlays);
   els.btnSavePdf.addEventListener('click', savePdf);
+  [[els.btnScopeOne, false], [els.btnScopeAll, true]].forEach(([btn, all]) => btn.addEventListener('click', () => {
+    if (state.exportAll === all) return;
+    state.exportAll = all;
+    openExportModal();
+  }));
   els.btnSaveImages.addEventListener('click', () => saveImages(state.pages.map((_, i) => i)));
   els.btnMicOptions.addEventListener('click', () => {
     const open = els.micOptions.classList.toggle('hidden') === false;
@@ -2232,8 +2388,8 @@ function bindEvents() {
     setTimeout(() => window.print(), 120);
   });
   els.btnCopyText.addEventListener('click', async () => {
-    const text = exportScoreToText(state.score);
-    els.txtJianpu.value = text;
+    els.txtJianpu.value = exportScoreToText(state.score);
+    const text = exportVersions().map(v => exportScoreToText(v.score)).join('\n\n');
     try {
       await navigator.clipboard.writeText(text);
       showToast(tr('toastCopied'));
@@ -2243,8 +2399,12 @@ function bindEvents() {
       showToast(tr('toastCopied'));
     }
   });
-  els.btnDownloadJson.addEventListener('click', () => {
-    downloadBlob(new Blob([JSON.stringify(state.score, null, 2)], { type: 'application/json' }), `${exportName()}.jianpu.json`);
+  els.btnDownloadJson.addEventListener('click', async () => {
+    const files = exportVersions().map(v => new File([JSON.stringify(v.score, null, 2)], `${v.name}.jianpu.json`, { type: 'application/json' }));
+    for (let i = 0; i < files.length; i++) {
+      if (i) await new Promise(r => setTimeout(r, 350));
+      downloadBlob(files[i], files[i].name);
+    }
     showToast(tr('toastJsonDl'));
   });
   els.inputLoadJson.addEventListener('change', async () => {
@@ -2254,6 +2414,7 @@ function bindEvents() {
       const parsed = JSON.parse(await file.text());
       if (!parsed.measures || !Array.isArray(parsed.measures)) throw new Error('Invalid score file');
       parsed.id = 'score_' + Date.now().toString(36);
+      delete parsed.family;
       state.scores.unshift(parsed);
       setActiveScore(parsed, true);
       closeOverlays();
