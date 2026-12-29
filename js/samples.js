@@ -1,5 +1,6 @@
 // Built-in starter scores for Pipa Modified Jianpu Studio (改良简谱)
 import { createNote, makeId } from './theory.js';
+import { PRESETS } from './presets.js';
 
 function n(degree, duration = 1, opts = {}) {
   return createNote({ degree, duration, ...opts });
@@ -184,8 +185,9 @@ export function createBlankScore() {
 }
 
 export const SAMPLE_TEMPLATES = [
-  { id: 'jasmine', factory: createJasmineFlower },
-  { id: 'auld',    factory: createAuldLangSyne },
-  { id: 'twinkle', factory: createTwinkleStar },
-  { id: 'blank',   factory: createBlankScore },
+  { id: 'jasmine', group: 'pipa', factory: createJasmineFlower },
+  ...PRESETS,
+  { id: 'auld',    group: 'simple', factory: createAuldLangSyne },
+  { id: 'twinkle', group: 'simple', factory: createTwinkleStar },
+  { id: 'blank',   group: 'simple', factory: createBlankScore },
 ];

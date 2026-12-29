@@ -28,6 +28,7 @@ import {
 } from './samples.js';
 import { t } from './i18n.js';
 import { WalkthroughTour } from './tour.js';
+import { SurprisePanel } from './surprise.js';
 import { renderPages, pagesToPdf } from './pages.js';
 
 const STORAGE_KEY_SCORES = 'pipa_jianpu_scores_v1';
@@ -159,6 +160,7 @@ const els = {
   scoreComposer: $('scoreComposer'),
   sheetMetaKey: $('sheetMetaKey'),
   btnToC: $('btnToC'),
+  btnSurprise: $('btnSurprise'),
   chkKeepOriginal: $('chkKeepOriginal'),
   versionBar: $('versionBar'),
   exportScope: $('exportScope'),
@@ -1823,7 +1825,15 @@ function renderLibraryLists() {
 
   els.templateList.innerHTML = '';
   const tplDict = tr('tplNames');
+  let group = '';
   SAMPLE_TEMPLATES.forEach(tpl => {
+    if (tpl.group !== group) {
+      group = tpl.group;
+      const heading = document.createElement('div');
+      heading.className = 'score-group';
+      heading.textContent = tr('tplGroups')[group];
+      els.templateList.appendChild(heading);
+    }
     const meta = tplDict[tpl.id] || { label: tpl.id, desc: '' };
     const item = document.createElement('div');
     item.className = 'score-item';
@@ -1885,7 +1895,7 @@ async function openExportModal() {
 function exportVersions() {
   const all = getVersions();
   if (!state.exportAll) return all.filter(v => v.score.id === state.score.id).map(v => ({ ...v, name: exportName() }));
-  return all.map(v => ({ ...v, name: `${exportName(v.score)}_${v.label.replace(' ', '')}` }));
+  return all.map(v => ({ ...v, name: `${exportName(v.score)}_${v.label.replace(/ /g, '')}` }));
 }
 
 function setPages(pages) {
@@ -1986,8 +1996,9 @@ function getVersions() {
     .filter(s => (s.family || s.id) === family);
   const seen = {};
   return list.map(score => {
-    const n = seen[score.key] = (seen[score.key] || 0) + 1;
-    return { score, label: `1=${score.key}` + (n > 1 ? ` (${n})` : '') };
+    const name = `1=${score.key}` + (score.variant === 'flowers' ? ` ${tr('surprise').versionTag}` : '');
+    const n = seen[name] = (seen[name] || 0) + 1;
+    return { score, label: name + (n > 1 ? ` (${n})` : '') };
   });
 }
 
@@ -2038,6 +2049,41 @@ function updateToCModal() {
   });
 }
 
+/** Puts a changed copy next to the open score and opens it. */
+function addVersion(next) {
+  persistScores();   // the original must be in the list before its copy joins it
+  state.score.family = next.family = state.score.family || state.score.id;
+  next.id = 'score_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  state.scores.splice(state.scores.findIndex(s => s.id === state.score.id) + 1, 0, next);
+  setActiveScore(next, true);
+}
+
+const surprise = new SurprisePanel({
+  root: $('surprise'),
+  audio,
+  tr,
+  esc: escapeHtml,
+  toast: showToast,
+  deliver: deliverFiles,
+  getScore: () => state.score,
+  micSettings: () => ({ rmsThreshold: mic.rmsThreshold }),
+  onOpen: () => {
+    if (state.micActive) mic.stop();
+    stopPlayback();
+    closeOverlays();
+    setKeyboardOpen(false);
+  },
+  saveScore: score => {
+    state.scores.unshift(score);
+    setActiveScore(score, true);
+    showToast(tr('libLoadedToast', { title: score.title }));
+  },
+  saveVersion: (score, variant) => {
+    addVersion({ ...score, variant });
+    showToast(tr('versionKept'));
+  },
+});
+
 function transposeToC(keepSound) {
   closeOverlays();
   const next = clone(state.score);
@@ -2046,11 +2092,7 @@ function transposeToC(keepSound) {
     return;
   }
   if (els.chkKeepOriginal.checked) {
-    persistScores();   // the original must be in the list before its copy joins it
-    state.score.family = next.family = state.score.family || state.score.id;
-    next.id = 'score_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-    state.scores.splice(state.scores.findIndex(s => s.id === state.score.id) + 1, 0, next);
-    setActiveScore(next, true);
+    addVersion(next);
     showToast(tr('toCKept'));
     return;
   }
@@ -2123,6 +2165,7 @@ function bindEvents() {
   els.btnSettings.addEventListener('click', openSettings);
   els.btnSheetMeta.addEventListener('click', openSettings);
   els.btnToC.addEventListener('click', openToCModal);
+  els.btnSurprise.addEventListener('click', () => surprise.open());
   els.selRealKey.addEventListener('change', updateToCModal);
   els.btnCloseToC.addEventListener('click', closeOverlays);
   els.btnToCMove.addEventListener('click', () => transposeToC(false));
@@ -2465,6 +2508,10 @@ function setBpm(value) {
 }
 
 function handleKeydown(e) {
+  if (surprise.isOpen) {
+    if (e.key === 'Escape') surprise.close();
+    return;
+  }
   const tag = e.target.tagName;
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable;
   if (isTyping) {
