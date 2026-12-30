@@ -1,5 +1,11 @@
-// Web Audio playback engine with a realistic plucked Pipa-inspired synth
-import { jianpuToMidi, midiToFreq, getDynamicGain, TEMPO_MARKS } from './theory.js';
+// Web Audio playback engine with a modelled plucked pipa string
+import { jianpuToMidi, midiToFreq } from './theory.js';
+import { performScore } from './perform.js';
+
+// Notes are handed to the browser only this far ahead. Scheduling a whole song at once
+// overloads phones, which then go silent part way through.
+const LOOKAHEAD = 1.4;   // long enough to survive one-second timers in a background tab
+const TICK_MS = 40;
 
 // Older iPhones have no navigator.audioSession. Looping a silent clip in an <audio> element
 // moves the page to the media channel there, which the silent switch does not mute.
@@ -25,8 +31,9 @@ export class AudioEngine {
     this.masterGain = null;
     this.reverbNode = null;
     this.isPlaying = false;
-    this.timers = [];
-    this.activeNodes = new Set();
+    this.ticker = null;
+    this.voices = new Set();
+    this.strings = new Map();   // rendered plucks, by pitch
     this.instrument = 'pipa'; // 'pipa' | 'piano' | 'sine'
     this.metronomeEnabled = false;
     this.loop = false;
@@ -90,6 +97,31 @@ export class AudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.72;
 
+      // Keeps loud rolls from clipping on small speakers.
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -8;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 10;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.12;
+      limiter.connect(this.ctx.destination);
+
+      // The wooden body: a warm bump, a nasal bump, and no rumble.
+      this.pipaBus = this.ctx.createBiquadFilter();
+      this.pipaBus.type = 'highpass';
+      this.pipaBus.frequency.value = 85;
+      let last = this.pipaBus;
+      for (const [freq, q, gain] of [[430, 1.1, 3.5], [1750, 1, 4.5]]) {
+        const peak = this.ctx.createBiquadFilter();
+        peak.type = 'peaking';
+        peak.frequency.value = freq;
+        peak.Q.value = q;
+        peak.gain.value = gain;
+        last.connect(peak);
+        last = peak;
+      }
+      last.connect(this.masterGain);
+
       // Subtle wooden-hall ambience impulse response
       this.reverbNode = this.createImpulseReverb(this.ctx, 1.05, 2.8);
       const dryGain = this.ctx.createGain();
@@ -98,11 +130,11 @@ export class AudioEngine {
       wetGain.gain.value = 0.18;
 
       this.masterGain.connect(dryGain);
-      dryGain.connect(this.ctx.destination);
+      dryGain.connect(limiter);
 
       this.masterGain.connect(this.reverbNode);
       this.reverbNode.connect(wetGain);
-      wetGain.connect(this.ctx.destination);
+      wetGain.connect(limiter);
     }
     // iOS also reports "interrupted" after a call, Siri or a screen lock.
     if (this.ctx.state !== 'running') {
@@ -126,107 +158,231 @@ export class AudioEngine {
     return convolver;
   }
 
-  playTone(freq, startTime, durationSec, options = {}) {
-    const ctx = this.ensureContext();
-    const { velocity = 0.78, technique = '' } = options;
+  // -------------------------------------------------------------------------
+  // Voices
+  // -------------------------------------------------------------------------
 
-    if (technique === 'lun' || technique === 'gun' || technique === 'yao') {
-      // Simulate rapid pipa tremolo / rolling pluck across the note duration
-      const step = technique === 'yao' ? 0.085 : technique === 'gun' ? 0.068 : 0.075;
-      const count = Math.max(2, Math.floor(durationSec / step));
-      for (let i = 0; i < count; i++) {
-        const t = startTime + i * step;
-        const envVel = velocity * (i === 0 ? 0.92 : (0.64 + 0.12 * Math.sin(i * 1.3)));
-        this._pluckOnce(ctx, freq, t, Math.min(step * 2.2, 0.35), envVel, technique === 'fan');
+  /**
+   * One pluck of a string, computed as a real string behaves: a nail-shaped kick travels
+   * round a loop that loses its high overtones first. Two slightly different loops give the
+   * quick bloom and slow tail of a real note. Cached, so a repeated note costs almost nothing.
+   */
+  _string(midi, variant) {
+    const rate = this.ctx.sampleRate;
+    const key = `${midi}/${variant}/${rate}`;
+    if (this.strings.has(key)) return this.strings.get(key);
+    const freq = midiToFreq(midi);
+    const high = Math.max(0, Math.min(1, (midi - 45) / 45));
+    const t60 = 4.6 - 3 * high;
+    const length = Math.floor(rate * Math.min(3.4, t60 * 0.85));
+    const out = new Float32Array(length);
+    const nailAt = variant ? 0.155 : 0.115;      // where along the string it is plucked
+
+    for (const [cents, decay, level] of [[0, 1, 0.62], [1.6, 0.3, 0.5]]) {
+      const period = rate / (freq * 2 ** (cents / 1200));
+      const damp = 0.34 - 0.24 * high;
+      const size = Math.floor(period - damp - 0.1);
+      const frac = period - damp - size;
+      const c = (1 - frac) / (1 + frac);
+      const loss = 10 ** (-3 * period / (rate * t60 * decay));
+      const loop = new Float32Array(size);
+      let smooth = 0, mean = 0;
+      for (let i = 0; i < size; i++) {
+        const kick = i < size * nailAt ? 1 / nailAt : -1 / (1 - nailAt);
+        smooth += 0.55 * (kick * 0.12 + (Math.random() * 2 - 1) * 0.2 - smooth);
+        loop[i] = smooth;
+        mean += smooth / size;
       }
+      for (let i = 0; i < size; i++) loop[i] -= mean;
+      let at = 0, before = 0, inWas = 0, outWas = 0;
+      for (let i = 0; i < length; i++) {
+        const now = loop[at];
+        out[i] += now * level;
+        const soft = (1 - damp) * now + damp * before;
+        before = now;
+        outWas = c * soft + inWas - c * outWas;
+        inWas = soft;
+        loop[at] = outWas * loss;
+        if (++at === size) at = 0;
+      }
+    }
+    // The nail leaving the string: a very short, dry tick under the start of the note.
+    const tick = Math.floor(rate * 0.009);
+    let hp = 0;
+    for (let i = 0; i < tick; i++) {
+      const noise = Math.random() * 2 - 1;
+      out[i] += (noise - hp) * 0.16 * (1 - i / tick) ** 3;
+      hp += 0.35 * (noise - hp);
+    }
+    let peak = 0;
+    const rise = Math.floor(rate * 0.0012), fall = Math.floor(rate * 0.15);
+    for (let i = 0; i < length; i++) {
+      if (i < rise) out[i] *= i / rise;
+      if (i > length - fall) out[i] *= (length - i) / fall;
+      peak = Math.max(peak, Math.abs(out[i]));
+    }
+    for (let i = 0; i < length; i++) out[i] *= 0.8 / peak;
+    const buffer = this.ctx.createBuffer(1, length, rate);
+    buffer.getChannelData(0).set(out);
+    this.strings.set(key, buffer);
+    return buffer;
+  }
+
+  /** Works out string sounds ahead of time in small pieces, so the first touch is instant. */
+  async prepareStrings(from, to) {
+    for (let midi = from; midi <= to; midi++) {
+      for (const variant of [0, 1]) {
+        if (!this.ctx) return;
+        this._string(midi, variant);
+      }
+      await new Promise(done => setTimeout(done, 0));
+    }
+  }
+
+  _addVoice(voice) {
+    this.voices.add(voice);
+    voice.sources[0].onended = () => {
+      this.voices.delete(voice);
+      try { voice.out.disconnect(); } catch {}
+    };
+    return voice;
+  }
+
+  /** Let a voice go at a given time. `time` is how gently: small for a finger landing on the string. */
+  _release(voice, at, time) {
+    const gain = voice.out.gain;
+    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(at); else gain.cancelScheduledValues(at);
+    gain.setTargetAtTime(0, at, time);
+    for (const s of voice.sources) try { s.stop(at + time * 7); } catch {}
+  }
+
+  _pluck(midi, at, dur, vel, { bright = 1, release = 0.09, harmonic = false, slideFrom = 0, vibrato = false } = {}) {
+    const ctx = this.ctx;
+    // Tuning (A = 442 and so on) is a small change of playback speed.
+    const rate = midiToFreq(midi, this.a4) / midiToFreq(midi);
+    const src = ctx.createBufferSource();
+    src.buffer = this._string(harmonic ? midi + 12 : midi, Math.random() < 0.5 ? 0 : 1);
+    src.playbackRate.setValueAtTime(rate * 2 ** (slideFrom / 12), at);
+    if (slideFrom) src.playbackRate.exponentialRampToValueAtTime(rate, at + Math.min(0.16, dur * 0.4));
+    if (vibrato && dur > 0.25) {
+      const points = Math.max(8, Math.ceil(dur * 40)), curve = new Float32Array(points);
+      for (let i = 0; i < points; i++) {
+        const t = i / (points - 1) * dur;
+        curve[i] = rate * 2 ** (0.28 * Math.min(1, t / 0.35) * Math.sin(t * 2 * Math.PI * 5.4) / 12);
+      }
+      src.playbackRate.setValueCurveAtTime(curve, at + 0.001, dur);
+    }
+
+    // A harder pluck is brighter, not just louder.
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.4;
+    const open = (harmonic ? 1500 : 1300 + 6800 * Math.min(1.25, vel) ** 1.2) * bright + midiToFreq(midi) * 1.5;
+    tone.frequency.setValueAtTime(Math.min(15000, open * 1.5), at);
+    tone.frequency.setTargetAtTime(Math.min(13000, open * 0.6), at + 0.01, 0.16);
+
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(vel * (harmonic ? 0.7 : 0.95), at);
+    src.connect(tone).connect(out).connect(this.pipaBus);
+    src.start(at);
+    const voice = this._addVoice({ out, sources: [src], at, src, rate, midi });
+    if (Number.isFinite(dur)) this._release(voice, at + dur, release);
+    return voice;
+  }
+
+  /**
+   * Tremolo as fingers play it: separate plucks that each cut off the one before, uneven in
+   * weight and timing, swelling a little, with the last one left to ring.
+   */
+  _strokes(tech, dur) {
+    const five = [1, 0.8, 0.86, 0.78, 0.92];             // 轮: five fingers, thumb strongest
+    const [perSec, weights] = tech === 'gun' ? [15, [1, 0.84]] : tech === 'yao' ? [16.5, [1, 0.95]] : [13.5, five];
+    const count = Math.max(2, Math.round(dur * perSec));
+    const gap = dur / count;
+    return Array.from({ length: count }, (_, i) => {
+      const along = i / count;
+      const swell = 0.8 + 0.2 * Math.sin(Math.PI * Math.min(1, along * 1.15 + 0.12));
+      return {
+        at: i ? (i + (Math.random() - 0.5) * 0.16) * gap : 0,
+        vel: (i ? 0.8 : 1) * weights[i % weights.length] * swell * (0.95 + Math.random() * 0.1),
+        gap,
+      };
+    });
+  }
+
+  playTone(midi, at, dur, { velocity = 0.6, technique = '', gate = 1, bright = 1 } = {}) {
+    this.ensureContext();
+    const vel = velocity * (0.97 + Math.random() * 0.06);
+    if (this.instrument !== 'pipa') {
+      const play = this.instrument === 'piano' ? this._playSoftPiano : this._playPureTone;
+      play.call(this, this.ctx, midiToFreq(midi, this.a4), at, dur * Math.min(1, gate) * 0.96, vel * 1.25);
       return;
     }
-
-    this._pluckOnce(ctx, freq, startTime, durationSec, velocity, technique === 'fan');
+    if (['lun', 'gun', 'yao'].includes(technique)) {
+      const strokes = this._strokes(technique, dur);
+      strokes.forEach((s, i) => {
+        const last = i === strokes.length - 1;
+        // Overlap by a few milliseconds: the string never falls silent, the next nail just takes over.
+        this._pluck(midi, at + s.at, last ? s.gap : strokes[i + 1].at - s.at, vel * s.vel * 0.9,
+          { bright: bright * (i ? 0.8 : 1), release: last ? 0.12 : 0.012 });
+      });
+      return;
+    }
+    if (technique === 'sao' || technique === 'fu') {
+      // A sweep over the strings: the tune on top of its own fifth and octave.
+      const sweep = technique === 'sao' ? [-12, -5, 0] : [0, -5, -12];
+      sweep.forEach((down, i) => this._pluck(Math.max(40, midi + down), at + i * 0.014, dur * gate,
+        vel * (down ? 0.55 : 1), { bright: bright * 1.15, release: 0.14 }));
+      return;
+    }
+    // A plucked string is left to ring a little past its written length, unless it is played short.
+    this._pluck(midi, at, dur * gate, vel, {
+      bright: bright * (technique === 'tiao' ? 0.9 : 1),
+      release: gate < 0.6 ? 0.03 : 0.11,
+      harmonic: technique === 'fan',
+      vibrato: technique === 'rou',
+      slideFrom: technique === 'tui' ? -1.6 : technique === 'la' ? 1.6 : 0,
+    });
   }
 
-  _pluckOnce(ctx, freq, startTime, durationSec, velocity = 0.8, harmonic = false) {
-    if (this.instrument === 'pipa') {
-      this._playPipaPluck(ctx, freq, startTime, durationSec, velocity, harmonic);
-    } else if (this.instrument === 'piano') {
-      this._playSoftPiano(ctx, freq, startTime, durationSec, velocity);
-    } else {
-      this._playPureTone(ctx, freq, startTime, durationSec, velocity);
-    }
+  // Live playing on the on-screen pipa ------------------------------------------------
+
+  /** Plucks now and rings until let go. */
+  pluckLive(midi, velocity, harmonic = false) {
+    const ctx = this.ensureContext();
+    return this._pluck(midi, ctx.currentTime + 0.002, Infinity, velocity, { harmonic });
   }
 
-  _playPipaPluck(ctx, freq, startTime, durationSec, velocity, harmonic) {
-    const out = ctx.createGain();
-    const tail = Math.min(Math.max(durationSec * 1.25, 0.35), 2.6);
-    out.gain.setValueAtTime(0.0001, startTime);
-    out.gain.linearRampToValueAtTime(velocity * 0.55, startTime + 0.005);
-    out.gain.exponentialRampToValueAtTime(velocity * 0.24, startTime + 0.09);
-    out.gain.exponentialRampToValueAtTime(0.0008, startTime + tail);
+  /** The finger slides to another fret: same pluck, new pitch. */
+  slideLive(voice, midi) {
+    const now = this.ctx.currentTime, p = voice.src.playbackRate;
+    p.cancelScheduledValues(now);
+    p.setTargetAtTime(voice.rate * 2 ** ((midi - voice.midi) / 12), now, 0.014);
+  }
 
-    // Pipa body resonance bandpass + lowpass sweep (bright nail attack -> warm pearwood body)
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    const startCutoff = harmonic ? Math.min(freq * 6, 8000) : Math.min(freq * 9.5, 9200);
-    const endCutoff = harmonic ? Math.min(freq * 2.2, 2600) : Math.min(freq * 2.5, 2200);
-    lp.frequency.setValueAtTime(startCutoff, startTime);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(420, endCutoff), startTime + Math.min(0.45, tail));
-    lp.Q.value = harmonic ? 3.2 : 1.6;
+  releaseLive(voice, time = 0.012) {
+    if (this.ctx && this.voices.has(voice)) this._release(voice, this.ctx.currentTime, time);
+  }
 
-    const body = ctx.createBiquadFilter();
-    body.type = 'peaking';
-    body.frequency.value = 540;
-    body.Q.value = 1.4;
-    body.gain.value = 3.2;
-
-    lp.connect(body);
-    body.connect(out);
-    out.connect(this.masterGain);
-
-    // Harmonics mix for nylon/steel pipa timbre
-    const osc1 = ctx.createOscillator();
-    osc1.type = harmonic ? 'sine' : 'triangle';
-    osc1.frequency.setValueAtTime(harmonic ? freq * 2 : freq, startTime);
-    const g1 = ctx.createGain();
-    g1.gain.value = 0.72;
-    osc1.connect(g1).connect(lp);
-
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'sawtooth';
-    osc2.frequency.setValueAtTime((harmonic ? freq * 2 : freq) * 1.002, startTime);
-    const g2 = ctx.createGain();
-    g2.gain.value = harmonic ? 0.08 : 0.28;
-    osc2.connect(g2).connect(lp);
-
-    // Crisp plectrum/nail transient burst
-    const noiseLen = Math.floor(ctx.sampleRate * 0.022);
-    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
-    const nd = noiseBuf.getChannelData(0);
-    for (let i = 0; i < noiseLen; i++) {
-      nd[i] = (Math.random() * 2 - 1) * (1 - i / noiseLen);
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = noiseBuf;
-    const nhp = ctx.createBiquadFilter();
-    nhp.type = 'bandpass';
-    nhp.frequency.value = Math.min(freq * 4.5, 4800);
-    nhp.Q.value = 1.8;
-    const ng = ctx.createGain();
-    ng.gain.value = velocity * (harmonic ? 0.14 : 0.34);
-    noise.connect(nhp).connect(ng).connect(out);
-
-    osc1.start(startTime);
-    osc2.start(startTime);
-    noise.start(startTime);
-    const stopAt = startTime + tail + 0.05;
-    osc1.stop(stopAt);
-    osc2.stop(stopAt);
-    noise.stop(startTime + 0.03);
-
-    this.activeNodes.add(out);
-    osc1.onended = () => {
-      this.activeNodes.delete(out);
-      try { out.disconnect(); } catch {}
+  /** Tremolo for as long as the finger stays down. Returns { move(midi), stop() }. */
+  rollLive(midi, velocity) {
+    const ctx = this.ensureContext();
+    let pitch = midi, next = ctx.currentTime + 0.002, count = 0, last = null;
+    const weights = [1, 0.8, 0.86, 0.78, 0.92];
+    const fill = () => {
+      if (this.ctx !== ctx) { clearInterval(timer); return; }
+      if (next < ctx.currentTime) next = ctx.currentTime + 0.002;
+      while (next < ctx.currentTime + 0.09) {
+        if (last) this._release(last, next, 0.012);
+        last = this._pluck(pitch, next, Infinity, velocity * weights[count % 5] * (count ? 0.78 : 1) * (0.95 + Math.random() * 0.1),
+          { bright: count ? 0.8 : 1 });
+        count++;
+        next += 0.074 * (0.94 + Math.random() * 0.12);
+      }
     };
+    const timer = setInterval(fill, 25);
+    fill();
+    return { move: m => { pitch = m; }, stop: () => { clearInterval(timer); return last; } };
   }
 
   _playSoftPiano(ctx, freq, startTime, durationSec, velocity) {
@@ -259,11 +415,7 @@ export class AudioEngine {
     osc2.start(startTime);
     osc1.stop(startTime + tail + 0.04);
     osc2.stop(startTime + tail + 0.04);
-    this.activeNodes.add(out);
-    osc1.onended = () => {
-      this.activeNodes.delete(out);
-      try { out.disconnect(); } catch {}
-    };
+    this._addVoice({ out, sources: [osc1, osc2] });
   }
 
   _playPureTone(ctx, freq, startTime, durationSec, velocity) {
@@ -279,11 +431,7 @@ export class AudioEngine {
     osc.connect(out).connect(this.masterGain);
     osc.start(startTime);
     osc.stop(startTime + durationSec + 0.08);
-    this.activeNodes.add(out);
-    osc.onended = () => {
-      this.activeNodes.delete(out);
-      try { out.disconnect(); } catch {}
-    };
+    this._addVoice({ out, sources: [osc] });
   }
 
   playClick(startTime, accent = false) {
@@ -298,14 +446,14 @@ export class AudioEngine {
     osc.connect(g).connect(this.masterGain);
     osc.start(startTime);
     osc.stop(startTime + 0.055);
+    this._addVoice({ out: g, sources: [osc] });
   }
 
   previewNote(note, keyLabel, octaveShift = 0) {
     const midi = jianpuToMidi(note, keyLabel, octaveShift);
     if (midi === null) return;
     const ctx = this.ensureContext();
-    const freq = midiToFreq(midi, this.a4);
-    this.playTone(freq, ctx.currentTime + 0.005, 0.52, { velocity: 0.72, technique: note.tech });
+    this.playTone(midi, ctx.currentTime + 0.005, 0.52, { velocity: 0.62, technique: note.tech });
   }
 
   /**
@@ -331,190 +479,100 @@ export class AudioEngine {
       options.onBlocked?.();
       return;
     }
-    const { startNoteId = null, onNoteActive, onComplete } = options;
-
-    const flat = [];
-    for (const measure of score.measures) {
-      for (const note of measure.notes) {
-        flat.push(note);
-      }
-    }
-    if (!flat.length) {
+    const { startNoteId = null, onNoteActive, onComplete, onBlocked } = options;
+    const show = performScore(score);
+    if (!show.notes.length) {
+      this.isPlaying = false;
       onComplete?.();
       return;
     }
 
-    let startIndex = 0;
-    if (startNoteId) {
-      const idx = flat.findIndex(n => n.id === startNoteId);
-      if (idx >= 0) startIndex = idx;
-    }
+    let next = Math.max(0, show.notes.findIndex(n => n.id === startNoteId));
+    const from = show.notes[next].at;
+    let shown = next - 1;
+    let click = show.clicks.findIndex(c => c.at >= from - 1e-6);
+    if (click < 0) click = show.clicks.length;
+    let origin = ctx.currentTime + 0.08 - from;     // audio-clock time of the score's first beat
+    let clockWas = ctx.currentTime, movedAt = performance.now(), rescued = false;
 
-    const baseBpm = Math.max(30, Math.min(240, score.bpm || 88));
-    let currentBpm = baseBpm;
-    let currentGain = 0.78;
-    let swellSlope = 0;       // positive for cresc, negative for dim
-    let tempoDrift = 0;       // positive for accel, negative for rit
-    let isStaccato = false;
+    const tick = () => {
+      if (token !== this.playToken) return;
+      const now = ctx.currentTime;
 
-    const startOffset = ctx.currentTime + 0.08;
-    let cursorSec = 0;
-    let skipTieSound = false;
-    const clickTimes = [];
-    let totalBeats = 0;
+      // If the phone stops the sound (a call, an alarm, an overload), pick up where it left off.
+      if (now !== clockWas) {
+        clockWas = now;
+        movedAt = performance.now();
+        rescued = false;
+      } else if (!document.hidden && performance.now() - movedAt > 1200) {
+        if (rescued) {
+          this.reset();
+          onBlocked?.();
+          return;
+        }
+        rescued = true;
+        movedAt = performance.now();
+        const resumeAt = Math.max(from, now - origin);
+        for (const v of this.voices) try { v.out.disconnect(); } catch {}
+        this.voices.clear();
+        ctx.close().catch(() => {});
+        this.ctx = null;
+        ctx = this.ensureContext();
+        next = show.notes.findIndex(n => n.at >= resumeAt - 0.02);
+        if (next < 0) next = show.notes.length;
+        click = show.clicks.findIndex(c => c.at >= resumeAt - 0.02);
+        if (click < 0) click = show.clicks.length;
+        origin = ctx.currentTime + 0.12 - resumeAt;
+        clockWas = ctx.currentTime;
+        return;
+      }
 
-    for (let i = startIndex; i < flat.length; i++) {
-      const note = flat[i];
+      for (; next < show.notes.length && origin + show.notes[next].at < now + LOOKAHEAD; next++) {
+        const n = show.notes[next];
+        if (n.midi === null) continue;
+        this.playTone(n.midi, Math.max(now, origin + n.at), n.ring, {
+          velocity: n.vel, technique: n.tech, gate: n.gate, bright: n.bright,
+        });
+      }
+      for (; click < show.clicks.length && origin + show.clicks[click].at < now + LOOKAHEAD; click++) {
+        const c = show.clicks[click];
+        if (this.metronomeEnabled) this.playClick(Math.max(now, origin + c.at), c.accent);
+      }
 
-      // Check expression / tempo markings for character cues
-      if (note.expr) {
-        const lowExpr = note.expr.toLowerCase();
-        if (lowExpr.includes('staccato')) isStaccato = true;
-        else if (lowExpr.includes('legato') || lowExpr.includes('dolce') || lowExpr.includes('cantabile')) isStaccato = false;
-        if (lowExpr.includes('morendo')) { swellSlope = -0.09; tempoDrift = -3; }
-        for (const tm of TEMPO_MARKS) {
-          if (tm.bpm && lowExpr.includes(tm.text.toLowerCase())) {
-            // Only shift if user marked a mid-piece tempo change (not overriding score BPM on note 0)
-            if (i > startIndex) currentBpm = tm.bpm;
-            break;
-          }
+      let current = shown;
+      while (current + 1 < show.notes.length && origin + show.notes[current + 1].at <= now) current++;
+      if (current !== shown) {
+        shown = current;
+        onNoteActive?.(show.notes[shown].id);
+        if (token !== this.playToken) return;
+      }
+
+      if (now > origin + show.length + 0.08) {
+        window.clearInterval(this.ticker);
+        if (this.loop) {
+          this.playScore(score, { ...options, startNoteId: null });
+        } else {
+          this.isPlaying = false;
+          onNoteActive?.(null);
+          onComplete?.();
         }
       }
-
-      // Check dynamics (ppp..fff, sfz, fp)
-      let noteVelocity = currentGain;
-      if (note.dyn) {
-        const g = getDynamicGain(note.dyn);
-        if (g !== null) {
-          if (note.dyn === 'sfz') {
-            noteVelocity = g;
-          } else if (note.dyn === 'fp') {
-            noteVelocity = g;
-            currentGain = 0.44;
-            swellSlope = 0;
-          } else {
-            currentGain = g;
-            noteVelocity = g;
-            swellSlope = 0;
-          }
-        }
-      } else if (swellSlope !== 0) {
-        currentGain = Math.max(0.2, Math.min(1.2, currentGain + swellSlope));
-        noteVelocity = currentGain;
-      }
-
-      // Check hairpins & gradual tempo changes
-      if (note.hairpin === 'cresc') {
-        swellSlope = 0.065;
-      } else if (note.hairpin === 'dim' || note.hairpin === 'morendo') {
-        swellSlope = -0.065;
-      } else if (note.hairpin === 'rit') {
-        tempoDrift = -Math.max(3, baseBpm * 0.055);
-      } else if (note.hairpin === 'accel') {
-        tempoDrift = Math.max(3, baseBpm * 0.055);
-      } else if (note.hairpin === 'a tempo') {
-        currentBpm = baseBpm;
-        tempoDrift = 0;
-      }
-
-      if (tempoDrift !== 0) {
-        currentBpm = Math.max(38, Math.min(220, currentBpm + tempoDrift));
-      }
-
-      const secPerBeat = 60 / currentBpm;
-      const when = startOffset + cursorSec;
-      const durBeats = note.duration;
-
-      // Compute full tied duration if this note initiates a tie
-      let soundBeats = durBeats;
-      if (!skipTieSound && note.tie && note.degree !== 0) {
-        let j = i;
-        while (j + 1 < flat.length && flat[j].tie) {
-          const next = flat[j + 1];
-          if (next.degree === note.degree && next.octave === note.octave && next.accidental === note.accidental) {
-            soundBeats += next.duration;
-            j++;
-          } else {
-            break;
-          }
-        }
-      }
-
-      if (!skipTieSound && note.degree !== 0) {
-        const midi = jianpuToMidi(note, score.key, score.octaveShift || 0);
-        if (midi !== null) {
-          const freq = midiToFreq(midi, this.a4);
-          const gate = isStaccato ? 0.45 : 0.96;
-          this.playTone(freq, when, soundBeats * secPerBeat * gate, {
-            velocity: Math.max(0.16, Math.min(1.22, noteVelocity)),
-            technique: note.tech,
-          });
-        }
-      }
-
-      // Check if next note is tied to this exact pitch
-      const next = flat[i + 1];
-      skipTieSound = Boolean(
-        note.tie && next && note.degree !== 0 &&
-        next.degree === note.degree &&
-        next.octave === note.octave &&
-        next.accidental === note.accidental
-      );
-
-      // Schedule UI highlight
-      const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
-      const t = window.setTimeout(() => {
-        if (this.isPlaying) onNoteActive?.(note.id);
-      }, delayMs);
-      this.timers.push(t);
-
-      // Track approximate beat clicks
-      const prevBeatFloor = Math.floor(totalBeats);
-      totalBeats += durBeats;
-      const nextBeatFloor = Math.floor(totalBeats + 1e-6);
-      if (i === startIndex) clickTimes.push({ when, beatIdx: 0 });
-      for (let bf = prevBeatFloor + 1; bf < nextBeatFloor; bf++) {
-        const frac = (bf - (totalBeats - durBeats)) / durBeats;
-        clickTimes.push({ when: when + frac * durBeats * secPerBeat, beatIdx: bf });
-      }
-
-      cursorSec += durBeats * secPerBeat;
-    }
-
-    // Schedule metronome clicks if enabled
-    if (this.metronomeEnabled) {
-      const tsBeats = Number((score.timeSignature || '4/4').split('/')[0]) || 4;
-      for (const c of clickTimes) {
-        this.playClick(c.when, c.beatIdx % tsBeats === 0);
-      }
-    }
-
-    const endMs = Math.max(50, ((startOffset + cursorSec) - ctx.currentTime) * 1000 + 80);
-    const endTimer = window.setTimeout(() => {
-      if (!this.isPlaying) return;
-      if (this.loop) {
-        this.playScore(score, { ...options, startNoteId: null });
-      } else {
-        this.isPlaying = false;
-        onNoteActive?.(null);
-        onComplete?.();
-      }
-    }, endMs);
-    this.timers.push(endTimer);
+    };
+    this.ticker = window.setInterval(tick, TICK_MS);
+    tick();
   }
 
   stop() {
     this.isPlaying = false;
     this.playToken++;
-    for (const t of this.timers) window.clearTimeout(t);
-    this.timers = [];
-    for (const node of this.activeNodes) {
-      try {
-        node.gain.cancelScheduledValues(this.ctx.currentTime);
-        node.gain.setValueAtTime(0.0001, this.ctx.currentTime);
-        node.disconnect();
-      } catch {}
+    window.clearInterval(this.ticker);
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      for (const v of this.voices) {
+        if (v.at > now) for (const s of v.sources) try { s.stop(); } catch {}
+        else this._release(v, now, 0.02);
+      }
     }
-    this.activeNodes.clear();
+    this.voices.clear();
   }
 }

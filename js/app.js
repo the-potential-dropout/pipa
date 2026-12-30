@@ -29,6 +29,7 @@ import {
 import { t } from './i18n.js';
 import { WalkthroughTour } from './tour.js';
 import { SurprisePanel } from './surprise.js';
+import { PipaPanel } from './pipa.js';
 import { renderPages, pagesToPdf } from './pages.js';
 
 const STORAGE_KEY_SCORES = 'pipa_jianpu_scores_v1';
@@ -161,6 +162,7 @@ const els = {
   sheetMetaKey: $('sheetMetaKey'),
   btnToC: $('btnToC'),
   btnSurprise: $('btnSurprise'),
+  btnPipa: $('btnPipa'),
   chkKeepOriginal: $('chkKeepOriginal'),
   versionBar: $('versionBar'),
   exportScope: $('exportScope'),
@@ -2058,6 +2060,25 @@ function addVersion(next) {
   setActiveScore(next, true);
 }
 
+/** Full-screen panels start from a silent app with nothing open on top. */
+function quietApp() {
+  if (state.micActive) mic.stop();
+  stopPlayback();
+  closeOverlays();
+  setKeyboardOpen(false);
+}
+
+function openNewScore(score) {
+  persistScores();
+  state.scores.unshift(score);
+  setActiveScore(score, true);
+  showToast(tr('libLoadedToast', { title: score.title }));
+}
+
+const pipa = new PipaPanel({
+  root: $('pipaPanel'), audio, tr, esc: escapeHtml, onOpen: quietApp, saveScore: openNewScore,
+});
+
 const surprise = new SurprisePanel({
   root: $('surprise'),
   audio,
@@ -2067,17 +2088,8 @@ const surprise = new SurprisePanel({
   deliver: deliverFiles,
   getScore: () => state.score,
   micSettings: () => ({ rmsThreshold: mic.rmsThreshold }),
-  onOpen: () => {
-    if (state.micActive) mic.stop();
-    stopPlayback();
-    closeOverlays();
-    setKeyboardOpen(false);
-  },
-  saveScore: score => {
-    state.scores.unshift(score);
-    setActiveScore(score, true);
-    showToast(tr('libLoadedToast', { title: score.title }));
-  },
+  onOpen: quietApp,
+  saveScore: openNewScore,
   saveVersion: (score, variant) => {
     addVersion({ ...score, variant });
     showToast(tr('versionKept'));
@@ -2166,6 +2178,7 @@ function bindEvents() {
   els.btnSheetMeta.addEventListener('click', openSettings);
   els.btnToC.addEventListener('click', openToCModal);
   els.btnSurprise.addEventListener('click', () => surprise.open());
+  els.btnPipa.addEventListener('click', () => pipa.open(state.score.key));
   els.selRealKey.addEventListener('change', updateToCModal);
   els.btnCloseToC.addEventListener('click', closeOverlays);
   els.btnToCMove.addEventListener('click', () => transposeToC(false));
@@ -2508,6 +2521,10 @@ function setBpm(value) {
 }
 
 function handleKeydown(e) {
+  if (pipa.isOpen) {
+    if (e.key === 'Escape') pipa.close();
+    return;
+  }
   if (surprise.isOpen) {
     if (e.key === 'Escape') surprise.close();
     return;

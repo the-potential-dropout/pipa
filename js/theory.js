@@ -108,11 +108,6 @@ export const EXPRESSION_MARKS = [
   { text: 'morendo',      zh: '渐渐消失', en: 'Fading away' },
 ];
 
-export function getDynamicGain(dynId) {
-  const found = DYNAMICS.find(d => d.id === dynId);
-  return found ? found.gain : null;
-}
-
 export function getKeySignature(keyLabel) {
   return KEY_SIGNATURES.find(k => k.label === keyLabel) || KEY_SIGNATURES[2]; // default D
 }
